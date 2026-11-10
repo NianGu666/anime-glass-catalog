@@ -1,0 +1,130 @@
+{
+ "version": 1,
+ "updatedAt": "2026-11-10T14:00:00Z",
+ "categories": {
+  "girls": [
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xh2vebinj30og0xmhap.jpg",
+    "t": "青柠窗边"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4h0vffpiwj30rs13kqv5.jpg",
+    "t": "灯塔晚风"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ynzr1w4uj313c1nmkax.jpg",
+    "t": "晴岚雨季"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xi32ng2hj328i3c4x6q.jpg",
+    "t": "初雪约定"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4h0zs276rj31cu2cue81.jpg",
+    "t": "晴空约定"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4h113zphjj312w1j0kjl.jpg",
+    "t": "月见窗边"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ylmzn1umj30p010q0zn.jpg",
+    "t": "雪落低语"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xhd0p4paj31ww2pgx6y.jpg",
+    "t": "南风独白"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xi7kag3zj31np2dc7wh.jpg",
+    "t": "樱色微风"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xi7fgxqsj30va1e07kd.jpg",
+    "t": "暮青侧颜"
+   }
+  ],
+  "characters": [
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4h1161m80j310w1jkx6p.jpg",
+    "t": "雪落舞台"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ymiun6iij328e35mb2b.jpg",
+    "t": "琥珀名场面"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4h0uogpyaj30vk1kw7j0.jpg",
+    "t": "雨后旋律"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xhrgx4maj31sb2iykjl.jpg",
+    "t": "夜灯旋律"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xhs79r8oj327c39rhdu.jpg",
+    "t": "薄雾高光"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xhswgnhgj31g92c6hdt.jpg",
+    "t": "黄昏舞台"
+   }
+  ],
+  "healing": [
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ynupgz29j30ns0xcwo8.jpg",
+    "t": "樱色小憩"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ylp0i8j7j31i31i5u0y.jpg",
+    "t": "晴岚晴天"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ylxyujf5j32go3v4hdt.jpg",
+    "t": "南风散步"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ylybb2ruj31jk2r5dxp.jpg",
+    "t": "月白窗边"
+   }
+  ],
+  "landscape": [
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ynuh2m4vj30xc18gn8t.jpg",
+    "t": "深蓝海岸"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xi73e3ptj313x1xcdwk.jpg",
+    "t": "琥珀林间"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xi6zi9jtj321g48sqv9.jpg",
+    "t": "蔷薇雪原"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xi6yqgryj312w1oiqo9.jpg",
+    "t": "风铃晨雾"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ykwoox9pj31d51jke81.jpg",
+    "t": "晴空远方"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i5kjea6noxj31o02c6e7w.jpg",
+    "t": "琥珀街景"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i3ymbun2eij31o42dce81.jpg",
+    "t": "银霜星空"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xi71pgzcj30nh14ydqz.jpg",
+    "t": "夜灯日落"
+   },
+   {
+    "u": "https://img.yrrlyb.top/large/008KAR56ly1i4xi71i6ixj312u1ictog.jpg",
+    "t": "晴空日落"
+   }
+  ]
+ }
+}
