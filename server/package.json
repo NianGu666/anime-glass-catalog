@@ -1,0 +1,19 @@
+{
+  "name": "niangu-cloud-server",
+  "private": true,
+  "version": "0.1.2-beta",
+  "type": "module",
+  "description": "念孤工具箱 · 云端账号系统 + 独立运营管理后台（Node.js / Express / PostgreSQL）",
+  "scripts": {
+    "start": "node src/index-api.mjs",
+    "start:admin": "node src/index-admin.mjs",
+    "migrate": "node src/migrate.mjs",
+    "test": "node test/run.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "busboy": "^1.6.0",
+    "express": "^5.1.0",
+    "pg": "^8.16.3"
+  }
+}

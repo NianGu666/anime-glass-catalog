@@ -1,0 +1,867 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>念孤工具箱 · 运营管理后台</title>
+<link rel="icon" type="image/svg+xml" href="/admin/logo.svg?v=20261222" />
+<link rel="stylesheet" href="/admin.css?v=20261222-p24" />
+</head>
+<body>
+<div class="top">
+  <div class="brand">
+    <img class="logo" src="/admin/logo.svg?v=20261222" alt="念孤工具箱" />
+    <div>
+      <h1>念孤工具箱 · 运营管理后台</h1>
+      <div class="brand-sub">云端服务运营控制台</div>
+    </div>
+  </div>
+  <div class="who"><span class="who-name" id="whoName">…</span><a href="#" id="logout">退出登录</a></div>
+</div>
+<div class="layout">
+  <nav class="side" id="nav">
+    <button data-sec="overview" class="on"><span class="ic">◈</span>运营总览</button>
+    <button data-sec="users"><span class="ic">👥</span>用户管理</button>
+    <button data-sec="announcements"><span class="ic">📣</span>公告管理</button>
+    <button data-sec="maintenance"><span class="ic">🛠</span>维护状态</button>
+    <button data-sec="versions"><span class="ic">⬆</span>版本管理</button>
+    <button data-sec="feedback"><span class="ic">💬</span>反馈管理</button>
+    <button data-sec="dashboard"><span class="ic">📈</span>数据看板</button>
+    <button data-sec="recommendations"><span class="ic">🎯</span>推荐管理</button>
+    <button data-sec="sources"><span class="ic">🗄</span>数据源管理</button>
+    <button data-sec="server"><span class="ic">🖥</span>服务器管理</button>
+    <button data-sec="stats"><span class="ic">📊</span>运营数据</button>
+    <button data-sec="logs"><span class="ic">📜</span>操作日志</button>
+  </nav>
+  <main class="main" id="main">
+    <div class="card"><p class="muted">加载中…</p></div>
+  </main>
+</div>
+<script src="/api.js?v=20261222-p24"></script>
+<script>
+const $ = (s) => document.querySelector(s)
+const E = NA.esc, F = NA.fmt, B = NA.bytes
+let ME = null
+let state = { sec: 'overview' }
+
+async function init() {
+  try { const r = await NA.api('GET', '/api/admin/me'); ME = r.admin; $('#whoName').textContent = (ME.displayName || ME.username) + '（' + (ME.role || 'admin') + '）' }
+  catch { return }
+  document.querySelectorAll('#nav button').forEach((b) => { b.onclick = () => show(b.dataset.sec) })
+  $('#logout').onclick = async (ev) => { ev.preventDefault(); try { await NA.api('POST', '/api/admin/logout') } catch {} NA.setToken(''); location.href = '/login.html' }
+  show('overview')
+}
+
+function show(sec) {
+  state.sec = sec
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.sec === sec))
+  $('#main').innerHTML = '<div class="card"><p class="muted">加载中…</p></div>'
+  const fn = ({ overview: renderOverview, users: renderUsers, announcements: renderAnnouncements, maintenance: renderMaintenance, versions: renderVersions, feedback: renderFeedback, dashboard: renderDashboard, recommendations: renderRecommendations, sources: renderSources, server: renderServer, stats: renderStats, logs: renderLogs })[sec]
+  fn().catch((e) => { $('#main').innerHTML = '<div class="msg err">' + E(e.message) + '</div>' })
+}
+
+function flash(html, ok = true) { const d = document.createElement('div'); d.className = 'msg ' + (ok ? 'ok' : 'err'); d.innerHTML = html; $('#main').prepend(d); setTimeout(() => d.remove(), 4000) }
+
+/* ---------- 临时密码弹窗（手机上顶部提示看不见，改居中弹窗，不自动消失） ---------- */
+function showTempPasswordModal(username, tempPassword, sessionsRevoked) {
+  const old = document.getElementById('pwdModal'); if (old) old.remove()
+  const mask = document.createElement('div')
+  mask.id = 'pwdModal'
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(4,8,20,.78);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box'
+  mask.innerHTML = `
+  <div role="dialog" aria-modal="true" aria-label="临时密码" style="width:100%;max-width:420px;background:linear-gradient(180deg,var(--card2,#1a2440),var(--card,#151d33));border:1px solid var(--line2,rgba(140,165,220,.28));border-radius:18px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:var(--ink,#eef2fb);text-align:center;box-sizing:border-box">
+    <div style="font-size:34px;line-height:1;margin-bottom:10px">🔑</div>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:800">密码已重置</h2>
+    <p style="margin:0 0 18px;color:var(--ink2,#b9c4dd);font-size:14.5px;line-height:1.6">用户「<b>${E(username)}</b>」的临时密码如下<br/>仅本次显示，请立即复制并安全告知用户</p>
+    <div id="pwdModalText" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:26px;font-weight:800;letter-spacing:1.5px;word-break:break-all;background:rgba(255,255,255,.06);border:1px dashed var(--line2,rgba(140,165,220,.4));border-radius:14px;padding:18px 12px;margin-bottom:8px;user-select:all;-webkit-user-select:all">${E(tempPassword)}</div>
+    <p style="margin:0 0 20px;color:var(--ink3,#8494b5);font-size:13px">已撤销 ${Number(sessionsRevoked) || 0} 个登录会话，用户需用临时密码重新登录</p>
+    <button class="btn" id="pwdModalCopy" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">📋 复制密码</button>
+    <button class="btn light" id="pwdModalClose" style="width:100%;padding:14px;font-size:16px">我已保存，关闭</button>
+  </div>`
+  document.body.appendChild(mask)
+  const copyBtn = mask.querySelector('#pwdModalCopy')
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(tempPassword)
+      copyBtn.textContent = '✅ 已复制'
+    } catch {
+      const el = mask.querySelector('#pwdModalText')
+      const range = document.createRange(); range.selectNodeContents(el)
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range)
+      try { document.execCommand('copy'); copyBtn.textContent = '✅ 已复制' }
+      catch { copyBtn.textContent = '已选中，请长按复制' }
+    }
+    setTimeout(() => { copyBtn.textContent = '📋 复制密码' }, 2500)
+  }
+  mask.querySelector('#pwdModalClose').onclick = () => mask.remove()
+  /* 点遮罩不关闭，防误触丢密码；只能点关闭按钮 */
+}
+
+/* ---------- 改邮箱弹窗 ---------- */
+function showChangeEmailModal(id, username, currentEmail) {
+  const old = document.getElementById('emailModal'); if (old) old.remove()
+  const mask = document.createElement('div')
+  mask.id = 'emailModal'
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(4,8,20,.78);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box'
+  mask.innerHTML = `
+  <div role="dialog" aria-modal="true" aria-label="改邮箱" style="width:100%;max-width:420px;background:linear-gradient(180deg,var(--card2,#1a2440),var(--card,#151d33));border:1px solid var(--line2,rgba(140,165,220,.28));border-radius:18px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:var(--ink,#eef2fb);box-sizing:border-box">
+    <div style="font-size:34px;line-height:1;margin-bottom:10px;text-align:center">✉️</div>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:800;text-align:center">改邮箱</h2>
+    <p style="margin:0 0 18px;color:var(--ink2,#b9c4dd);font-size:14.5px;line-height:1.6;text-align:center">用户「<b>${E(username)}</b>」<br/>改后邮箱验证状态会重置为未验证</p>
+    <label style="display:block;font-size:13.5px;color:var(--ink2,#b9c4dd);margin-bottom:6px">新邮箱</label>
+    <input id="emailModalInput" type="email" value="${E(currentEmail)}" autocomplete="off" style="width:100%;box-sizing:border-box;padding:13px 14px;font-size:16px;border-radius:12px;border:1px solid var(--line2,rgba(140,165,220,.4));background:rgba(255,255,255,.06);color:var(--ink,#eef2fb);margin-bottom:8px" />
+    <p id="emailModalErr" style="display:none;margin:0 0 12px;color:#ff8a8a;font-size:13.5px;line-height:1.5"></p>
+    <button class="btn" id="emailModalSave" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">保存新邮箱</button>
+    <button class="btn light" id="emailModalCancel" style="width:100%;padding:14px;font-size:16px">取消</button>
+  </div>`
+  document.body.appendChild(mask)
+  const input = mask.querySelector('#emailModalInput')
+  const err = mask.querySelector('#emailModalErr')
+  const save = mask.querySelector('#emailModalSave')
+  input.focus(); input.select()
+  mask.querySelector('#emailModalCancel').onclick = () => mask.remove()
+  save.onclick = async () => {
+    const email = input.value.trim()
+    err.style.display = 'none'
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { err.textContent = '邮箱格式不正确，请检查'; err.style.display = 'block'; input.focus(); return }
+    save.disabled = true; save.textContent = '保存中…'
+    try {
+      await NA.api('PATCH', '/api/admin/users/' + id + '/email', { email })
+      mask.remove()
+      flash('用户「' + E(username) + '」邮箱已改为 ' + E(email))
+      renderUsers()
+    } catch (e) {
+      err.textContent = e.message || '保存失败'; err.style.display = 'block'
+      save.disabled = false; save.textContent = '保存新邮箱'
+    }
+  }
+  input.onkeydown = (ev) => { if (ev.key === 'Enter') save.click() }
+}
+
+
+/* ---------- 改用户名弹窗 ---------- */
+function showChangeUsernameModal(id, currentUsername) {
+  const old = document.getElementById('usernameModal'); if (old) old.remove()
+  const mask = document.createElement('div')
+  mask.id = 'usernameModal'
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(4,8,20,.78);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box'
+  mask.innerHTML = `
+  <div role="dialog" aria-modal="true" aria-label="改用户名" style="width:100%;max-width:420px;background:linear-gradient(180deg,var(--card2,#1a2440),var(--card,#151d33));border:1px solid var(--line2,rgba(140,165,220,.28));border-radius:18px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:var(--ink,#eef2fb);box-sizing:border-box">
+    <div style="font-size:34px;line-height:1;margin-bottom:10px;text-align:center">✏️</div>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:800;text-align:center">改用户名</h2>
+    <p style="margin:0 0 18px;color:var(--ink2,#b9c4dd);font-size:14.5px;line-height:1.6;text-align:center">当前用户名「<b>${E(currentUsername)}</b>」<br/>3–20 位，中文、字母、数字、_.-</p>
+    <label style="display:block;font-size:13.5px;color:var(--ink2,#b9c4dd);margin-bottom:6px">新用户名</label>
+    <input id="usernameModalInput" type="text" value="${E(currentUsername)}" autocomplete="off" style="width:100%;box-sizing:border-box;padding:13px 14px;font-size:16px;border-radius:12px;border:1px solid var(--line2,rgba(140,165,220,.4));background:rgba(255,255,255,.06);color:var(--ink,#eef2fb);margin-bottom:8px" />
+    <p id="usernameModalErr" style="display:none;margin:0 0 12px;color:#ff8a8a;font-size:13.5px;line-height:1.5"></p>
+    <button class="btn" id="usernameModalSave" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">保存新用户名</button>
+    <button class="btn light" id="usernameModalCancel" style="width:100%;padding:14px;font-size:16px">取消</button>
+  </div>`
+  document.body.appendChild(mask)
+  const input = mask.querySelector('#usernameModalInput')
+  const err = mask.querySelector('#usernameModalErr')
+  const save = mask.querySelector('#usernameModalSave')
+  input.focus(); input.select()
+  mask.querySelector('#usernameModalCancel').onclick = () => mask.remove()
+  save.onclick = async () => {
+    const username = input.value.trim()
+    err.style.display = 'none'
+    if (!/^[\u4e00-\u9fa5A-Za-z0-9_.-]{3,20}$/.test(username)) { err.textContent = '用户名需 3–20 位，仅支持中文、字母、数字、_.-'; err.style.display = 'block'; input.focus(); return }
+    save.disabled = true; save.textContent = '保存中…'
+    try {
+      await NA.api('PATCH', '/api/admin/users/' + id + '/username', { username })
+      mask.remove(); flash('用户名已改为 ' + E(username)); renderUsers()
+    } catch (e) {
+      err.textContent = e.message || '保存失败'; err.style.display = 'block'
+      save.disabled = false; save.textContent = '保存新用户名'
+    }
+  }
+  input.onkeydown = (ev) => { if (ev.key === 'Enter') save.click() }
+}
+
+/* ---------- 删除用户弹窗（软删可恢复 / 硬删不可恢复） ---------- */
+function showDeleteUserModal(id, username) {
+  const old = document.getElementById('deleteUserModal'); if (old) old.remove()
+  const mask = document.createElement('div')
+  mask.id = 'deleteUserModal'
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(4,8,20,.78);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box'
+  mask.innerHTML = `
+  <div role="dialog" aria-modal="true" aria-label="删除用户" style="width:100%;max-width:440px;background:linear-gradient(180deg,var(--card2,#1a2440),var(--card,#151d33));border:1px solid var(--line2,rgba(140,165,220,.28));border-radius:18px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:var(--ink,#eef2fb);box-sizing:border-box">
+    <div style="font-size:34px;line-height:1;margin-bottom:10px;text-align:center">🗑️</div>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:800;text-align:center">删除用户「${E(username)}」</h2>
+    <p style="margin:0 0 14px;color:var(--ink2,#b9c4dd);font-size:14.5px;line-height:1.7"><b>软删除（推荐）</b>：用户不能登录、列表隐藏，数据保留，可在「已删除」筛选中恢复。<br/><b style="color:#ff8a8a">硬删除</b>：账号和关联数据彻底删除，不可恢复。</p>
+    <button class="btn" id="delSoft" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">软删除（可恢复）</button>
+    <label style="display:block;font-size:13.5px;color:var(--ink2,#b9c4dd);margin-bottom:6px">硬删除需输入完整用户名确认</label>
+    <input id="delConfirmInput" type="text" placeholder="输入 ${E(username)}" autocomplete="off" style="width:100%;box-sizing:border-box;padding:13px 14px;font-size:16px;border-radius:12px;border:1px solid rgba(255,120,120,.45);background:rgba(255,255,255,.06);color:var(--ink,#eef2fb);margin-bottom:8px" />
+    <p id="delErr" style="display:none;margin:0 0 12px;color:#ff8a8a;font-size:13.5px;line-height:1.5"></p>
+    <button class="btn danger" id="delHard" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">硬删除（不可恢复）</button>
+    <button class="btn light" id="delCancel" style="width:100%;padding:14px;font-size:16px">取消</button>
+  </div>`
+  document.body.appendChild(mask)
+  const err = mask.querySelector('#delErr')
+  const showErr = (m) => { err.textContent = m; err.style.display = 'block' }
+  mask.querySelector('#delCancel').onclick = () => mask.remove()
+  mask.querySelector('#delSoft').onclick = async () => {
+    try { await NA.api('DELETE', '/api/admin/users/' + id, {}); mask.remove(); flash('用户「' + E(username) + '」已软删除，可在已删除筛选中恢复'); renderUsers() }
+    catch (e) { showErr(e.message || '删除失败') }
+  }
+  mask.querySelector('#delHard').onclick = async () => {
+    const confirmUsername = mask.querySelector('#delConfirmInput').value.trim()
+    if (confirmUsername !== username) { showErr('请输入完整用户名「' + username + '」确认硬删除'); return }
+    if (!confirm('最后确认：彻底删除用户「' + username + '」及全部关联数据？不可恢复！')) return
+    try { await NA.api('DELETE', '/api/admin/users/' + id + '?hard=1', { confirmUsername }); mask.remove(); flash('用户「' + E(username) + '」已彻底删除'); renderUsers() }
+    catch (e) { showErr(e.message || '删除失败') }
+  }
+}
+
+/* ---------- 总览 ---------- */
+async function renderOverview() {
+  const r = await NA.api('GET', '/api/admin/overview')
+  const m = r.operation || {}
+  $('#main').innerHTML = `
+  <div class="card"><h2>运营总览</h2>
+    <div class="grid">
+      <div class="kpi"><div class="n" id="ovUsers">${r.stats.users}</div><div class="l">注册用户</div></div>
+      <div class="kpi"><div class="n">${r.stats.activeSessions}</div><div class="l">活跃会话</div></div>
+      <div class="kpi"><div class="n">${r.stats.announcements}</div><div class="l">已发布公告</div></div>
+      <div class="kpi"><div class="n">${E(m.status || 'normal')}</div><div class="l">当前运营状态</div></div>
+      <div class="kpi"><div class="n">${r.stats.openFeedback ?? 0}</div><div class="l">待处理反馈</div></div>
+      <div class="kpi"><div class="n">${E(r.stats.latestVersion || '—')}</div><div class="l">最新发布版本</div></div>
+    </div>
+  </div>
+  <div class="card"><h2>服务状态</h2>
+    <table><tbody>
+      <tr><th>服务器</th><td><span class="tag ok">${E(r.server.status)}</span> 运行 ${r.server.uptime} 秒 · Node ${E(r.server.node)} · ${E(r.server.platform)}</td></tr>
+      <tr><th>后端 API</th><td><span class="tag ok">${E(r.api.status)}</span></td></tr>
+      <tr><th>数据库连接</th><td><span class="tag ${r.database.status === 'ok' ? 'ok' : 'err'}">${E(r.database.status)}</span></td></tr>
+      <tr><th>内存</th><td>${B(r.server.memoryUsed)} 进程占用 · 配额已用 ${B(r.server.memoryQuotaUsed)} / ${B(r.server.memoryTotal)}（${r.server.memoryPercent}%）</td></tr>
+    </tbody></table>
+  </div>
+  <div class="card"><h2>当前运营状态</h2>
+    <p>状态：<b>${E(m.status || 'normal')}</b> · 范围：${E(m.scope || 'full')} ${m.title ? '· ' + E(m.title) : ''}</p>
+    <p class="muted">${E(m.reason || '')} ${m.expected_end_at ? '预计恢复：' + E(m.expected_end_at) : ''}</p>
+  </div>
+  <div class="card" data-testid="overview-stats"><h2>今日数据（第二十四轮）</h2><div id="ovStats"><p class="muted">加载中…</p></div></div>`
+  try {
+    const st = await NA.api('GET', '/api/admin/dashboard/stats')
+    const el = $('#ovStats')
+    if (el) el.innerHTML = `<div class="grid">
+      <div class="kpi"><div class="n" data-testid="ov-today-register">${st.today.register}</div><div class="l">今日注册（昨日 ${st.yesterday.register}）</div></div>
+      <div class="kpi"><div class="n" data-testid="ov-today-active">${st.today.active}</div><div class="l">今日活跃用户（昨日 ${st.yesterday.active}）</div></div>
+      <div class="kpi"><div class="n" data-testid="ov-today-play">${st.today.play}</div><div class="l">今日播放事件（昨日 ${st.yesterday.play}）</div></div>
+      <div class="kpi"><div class="n">${st.totals.users}</div><div class="l">累计注册用户</div></div>
+    </div>
+    <h3 class="chart-h" style="margin-top:12px">注册趋势（7 天）</h3>${svgLineChart(st.trends.register7, { id: 'ov-reg7', color: '#38bdf8', label: '7 天注册趋势' })}
+    <h3 class="chart-h" style="margin-top:12px">活跃趋势（30 天）</h3>${svgLineChart(st.trends.active30, { id: 'ov-active30', color: '#a78bfa', label: '30 天活跃趋势' })}
+    <p class="muted">数据来自 events 表 + users 表（真实事件）。<a href="#" id="ovToDashboard">查看完整数据看板 →</a></p>`
+    const a = $('#ovToDashboard'); if (a) a.onclick = (ev) => { ev.preventDefault(); show('dashboard') }
+  } catch (e) { const el = $('#ovStats'); if (el) el.innerHTML = '<p class="muted">数据看板统计加载失败</p>' }
+}
+
+/* ---------- 用户管理（第二十轮一期升级） ---------- */
+let userFilter = { q: '', userId: '', nickname: '', email: '', status: '', deleted: '', createdFrom: '', createdTo: '', page: 1, limit: 20 }
+function userQS(f) {
+  const p = new URLSearchParams(); for (const k of ['q','userId','nickname','email','status','deleted','createdFrom','createdTo','page','limit']) if (f[k] !== '' && f[k] != null) p.set(k, f[k])
+  return p.toString()
+}
+async function renderUsers() {
+  const r = await NA.api('GET', '/api/admin/users?' + userQS(userFilter))
+  const f = userFilter
+  $('#main').innerHTML = `
+  <div class="card"><h2>用户管理</h2>
+    <div class="form-row">
+      <label>用户 ID<input id="fUid" type="text" placeholder="精确 ID" value="${E(f.userId)}" style="max-width:120px" /></label>
+      <label>昵称<input id="fNick" type="text" placeholder="按昵称搜索" value="${E(f.nickname)}" /></label>
+      <label>邮箱<input id="fEmail" type="text" placeholder="按邮箱搜索" value="${E(f.email)}" /></label>
+      <label>关键字<input id="fQ" type="text" placeholder="用户名 / 邮箱 / 昵称" value="${E(f.q)}" /></label>
+    </div>
+    <div class="form-row">
+      <label>账号状态<select id="fStatus"><option value="">全部</option><option value="active">正常</option><option value="disabled">已禁用</option></select></label>
+      <label>删除状态<select id="fDeleted"><option value="">未删除</option><option value="deleted">已删除</option><option value="all">全部（含已删除）</option></select></label>
+      <label>注册时间 从<input id="fFrom" type="date" value="${E(f.createdFrom)}" /></label>
+      <label>注册时间 到<input id="fTo" type="date" value="${E(f.createdTo)}" /></label>
+      <label style="flex:0 0 auto;justify-content:flex-end"><span>&nbsp;</span><span class="row" style="margin:0;gap:8px"><button class="btn" id="uSearch">搜索</button><button class="btn light" id="uReset">重置</button><button class="btn light" id="uExport">导出 CSV</button></span></label>
+    </div>
+    <p class="muted">共 ${r.total} 个用户 · 第 ${r.page} / ${r.pages} 页</p>
+    <table class="tbl-compact"><thead><tr><th>ID</th><th>昵称</th><th>用户名</th><th>邮箱</th><th>状态</th><th>注册时间</th><th>最近登录</th><th>登录次数</th><th>会话</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((u) => `<tr data-uid="${u.id}">
+      <td>${u.id}</td><td>${E(u.nickname || '')}</td><td>${E(u.username)}</td><td>${E(u.email)}</td>
+      <td>${u.deleted_at ? '<span class="tag err">已删除</span>' : `<span class="tag ${u.status === 'active' ? 'ok' : 'err'}">${u.status === 'active' ? '正常' : '已禁用'}</span>`}${u.status === 'disabled' && u.status_reason ? ' <span class="muted">' + E(u.status_reason) + '</span>' : ''}</td>
+      <td>${F(u.created_at)}</td><td>${F(u.last_login_at)}</td><td>${u.login_count ?? 0}</td><td>${u.active_sessions}</td>
+      <td><button class="btn light btn-view" data-id="${u.id}">详情</button>
+      ${u.status === 'active' ? `<button class="btn danger btn-dis" data-id="${u.id}">禁用</button>` : `<button class="btn light btn-res" data-id="${u.id}">解封</button>`}
+      <button class="btn light btn-rst" data-id="${u.id}" data-name="${E(u.username)}">重置密码</button>
+      <button class="btn light btn-email" data-id="${u.id}" data-name="${E(u.username)}" data-email="${E(u.email)}">改邮箱</button>
+      <button class="btn light btn-username" data-id="${u.id}" data-name="${E(u.username)}">改用户名</button>
+      ${u.deleted_at ? `<button class="btn light btn-restore-del" data-id="${u.id}" data-name="${E(u.username)}">恢复</button><button class="btn danger btn-del" data-id="${u.id}" data-name="${E(u.username)}">彻底删除</button>` : `<button class="btn danger btn-del" data-id="${u.id}" data-name="${E(u.username)}">删除</button>`}</td>
+    </tr>`).join('') || '<tr><td colspan="10" class="muted">没有匹配的用户</td></tr>'}</tbody></table>
+    <div class="row" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn light" id="uPrev" ${r.page <= 1 ? 'disabled' : ''}>上一页</button>
+      <span class="muted">${r.page} / ${r.pages}</span>
+      <button class="btn light" id="uNext" ${r.page >= r.pages ? 'disabled' : ''}>下一页</button>
+    </div>
+  </div>
+  <div id="userDetail"></div>`
+  $('#fStatus').value = f.status || ''
+  $('#fDeleted').value = f.deleted || ''
+  const readFilter = () => { Object.assign(userFilter, { userId: $('#fUid').value.trim(), nickname: $('#fNick').value.trim(), email: $('#fEmail').value.trim(), q: $('#fQ').value.trim(), status: $('#fStatus').value, deleted: $('#fDeleted').value, createdFrom: $('#fFrom').value, createdTo: $('#fTo').value }) }
+  const go = (page) => { readFilter(); userFilter.page = page; renderUsers().catch((e) => flash(E(e.message), false)) }
+  $('#uSearch').onclick = () => go(1)
+  $('#uReset').onclick = () => { userFilter = { q: '', userId: '', nickname: '', email: '', status: '', deleted: '', createdFrom: '', createdTo: '', page: 1, limit: 20 }; renderUsers() }
+  $('#uPrev').onclick = () => go(Math.max(1, f.page - 1))
+  $('#uNext').onclick = () => go(f.page + 1)
+  $('#uExport').onclick = async () => { readFilter(); const qs = userQS({ ...userFilter, page: '', limit: '' }); try { await NA.download('/api/admin/users/export.csv?' + qs); flash('已按当前筛选条件导出 ' + r.total + ' 条用户（已记录审计日志）') } catch (e) { flash(E(e.message), false) } }
+  document.querySelectorAll('.btn-view').forEach((b) => { b.onclick = () => showUserDetail(b.dataset.id) })
+  document.querySelectorAll('.btn-dis').forEach((b) => { b.onclick = async () => { if (!confirm('确认禁用该用户？其登录会话会被立即撤销。')) return; try { await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/disable', { reason: prompt('禁用原因（可选）') || '' }); flash('已禁用该用户并撤销其会话'); renderUsers() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.btn-res').forEach((b) => { b.onclick = async () => { try { await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/restore', { reason: '管理员解封' }); flash('已解封该用户'); renderUsers() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.btn-rst').forEach((b) => { b.onclick = async () => {
+    if (!confirm('确认重置用户「' + b.dataset.name + '」的密码？\n• 将生成一次性临时密码（只显示一次）\n• 该用户所有已登录设备会被强制下线\n• 管理员无法查看用户原密码')) return
+    if (!confirm('再次确认：立即重置密码并撤销全部会话？')) return
+    try { const res = await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/reset-password', { confirm: true }); showTempPasswordModal(b.dataset.name, res.temporaryPassword, res.sessionsRevoked); showUserDetail(b.dataset.id) } catch (e) { flash(E(e.message), false) }
+  } })
+  document.querySelectorAll('.btn-email').forEach((b) => { b.onclick = () => showChangeEmailModal(b.dataset.id, b.dataset.name, b.dataset.email) })
+  document.querySelectorAll('.btn-username').forEach((b) => { b.onclick = () => showChangeUsernameModal(b.dataset.id, b.dataset.name) })
+  document.querySelectorAll('.btn-del').forEach((b) => { b.onclick = () => showDeleteUserModal(b.dataset.id, b.dataset.name) })
+  document.querySelectorAll('.btn-restore-del').forEach((b) => { b.onclick = async () => { if (!confirm('确认恢复已删除用户「' + b.dataset.name + '」？恢复后可正常登录。')) return; try { await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/restore-deleted', {}); flash('用户「' + E(b.dataset.name) + '」已恢复'); renderUsers() } catch (e) { flash(E(e.message), false) } } })
+}
+async function showUserDetail(id) {
+  const r = await NA.api('GET', '/api/admin/users/' + id)
+  const u = r.user; const p = r.profile || {}
+  $('#userDetail').innerHTML = `<div class="card"><h2>用户详情 #${u.id}</h2>
+    <p>${E(u.username)} · ${E(u.email)} · ${u.email_verified ? '邮箱已验证' : '邮箱未验证'} · QQ ${u.qq_bound ? '已绑定' : '未绑定'} · 登录次数 ${u.login_count ?? 0} · 最近登录 ${F(u.last_login_at)}</p>
+    <p class="muted">昵称：${E(p.nickname || '')} · 简介：${E(p.bio || '')} · 最近登录 IP：${E(u.last_login_ip || '—')}</p>
+    <p><button class="btn light" id="revokeAll" data-id="${u.id}">撤销该用户全部会话</button></p>
+    <h3 style="font-size:14px;margin:14px 0 8px">登录记录（最近 50 条）</h3>
+    <table><thead><tr><th>时间</th><th>账号</th><th>结果</th><th>原因</th><th>设备</th><th>IP</th></tr></thead>
+    <tbody>${(r.logins || []).map((l) => `<tr><td>${F(l.created_at)}</td><td>${E(l.account)}</td><td><span class="tag ${l.success ? 'ok' : 'err'}">${l.success ? '成功' : '失败'}</span></td><td>${E(l.reason || '')}</td><td>${E(l.device_name || '-')}</td><td>${E(l.ip || '-')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">暂无登录记录</td></tr>'}</tbody></table>
+    <h3 style="font-size:14px;margin:14px 0 8px">状态变化记录</h3>
+    <table><thead><tr><th>时间</th><th>操作</th><th>原因</th><th>管理员</th></tr></thead>
+    <tbody>${(r.statusLogs || []).map((l) => `<tr><td>${F(l.created_at)}</td><td>${E(({ disable: '禁用账号', restore: '解封账号', reset_password: '重置密码', change_email: '改邮箱', change_username: '改用户名', soft_delete: '软删除', restore_deleted: '恢复删除' })[l.action] || l.action)}</td><td>${E(l.reason || '')}</td><td>${E(l.admin_name || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">暂无记录</td></tr>'}</tbody></table>
+    <h3 style="font-size:14px;margin:14px 0 8px">登录会话</h3>
+    <table><thead><tr><th>会话</th><th>设备</th><th>平台</th><th>创建</th><th>最近活动</th><th>状态</th></tr></thead>
+    <tbody>${r.sessions.map((s) => `<tr><td>${s.id}</td><td>${E(s.device_name || '-')}</td><td>${E(s.platform || '-')}</td><td>${F(s.created_at)}</td><td>${F(s.last_seen_at)}</td><td>${s.revoked_at ? '已撤销' : (s.expired ? '已过期' : '有效')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">暂无会话</td></tr>'}</tbody></table></div>`
+  $('#revokeAll').onclick = async () => { if (!confirm('确认撤销该用户全部登录会话？')) return; await NA.api('POST', '/api/admin/users/' + id + '/sessions/revoke', {}); showUserDetail(id) }
+}
+
+/* ---------- 公告管理（第二十轮一期升级：编辑 / 发布 / 下线 / 置顶 / 发布时间 / 结束时间） ---------- */
+function toLocalInput(ts) { if (!ts) return ''; const d = new Date(ts); if (isNaN(d)) return ''; const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) }
+const ANN_STATUS_LABEL = { draft: '草稿', published: '已发布', withdrawn: '已下线' }
+async function renderAnnouncements() {
+  const r = await NA.api('GET', '/api/admin/announcements')
+  const a = window.__editAnn || null
+  $('#main').innerHTML = `<div class="card"><h2>公告管理</h2>
+    <div class="form-row"><label>标题<input id="anTitle" type="text" value="${E(a ? a.title : '')}" maxlength="120" /></label>
+      <label>类型<select id="anType">${['official:官方公告','release:版本更新','feature:功能介绍','event:活动公告','maintenance:维护通知','shutdown:停运公告'].map((x) => { const [v, l] = x.split(':'); return `<option value="${v}" ${a && a.type === v ? 'selected' : ''}>${l}</option>` }).join('')}</select></label>
+      <label>状态<select id="anStatus">${['published:发布','draft:草稿','withdrawn:已下线'].map((x) => { const [v, l] = x.split(':'); return `<option value="${v}" ${a && a.status === v ? 'selected' : ''}>${l}</option>` }).join('')}</select></label>
+      <label>置顶<select id="anPinned"><option value="false" ${a && !a.pinned ? 'selected' : ''}>否</option><option value="true" ${a && a.pinned ? 'selected' : ''}>是</option></select></label></div>
+    <div class="form-row"><label>摘要<input id="anSummary" type="text" value="${E(a ? a.summary : '')}" /></label><label>发布时间（可空=立即）<input id="anPub" type="datetime-local" value="${a ? E(toLocalInput(a.publish_time || a.publish_at || a.published_at)) : ''}" /></label><label>结束时间（可空=长期）<input id="anEnds" type="datetime-local" value="${a ? E(toLocalInput(a.ends_at)) : ''}" /></label></div>
+    <label class="muted">正文<textarea id="anBody">${E(a ? a.body : '')}</textarea></label>
+    <p><button class="btn" id="anCreate">${a ? '保存修改' : '发布公告'}</button> ${a ? '<button class="btn light" id="anCancel">取消编辑</button>' : ''}</p>
+    <table><thead><tr><th>ID</th><th>标题</th><th>类型</th><th>状态</th><th>置顶</th><th>发布时间</th><th>结束时间</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((x) => { const st = x.status || 'published'; return `<tr><td>${x.id}</td><td>${E(x.title)}</td><td>${E(x.type)}</td><td><span class="tag ${st === 'published' ? 'ok' : st === 'draft' ? 'warn' : ''}">${ANN_STATUS_LABEL[st] || st}</span></td><td>${x.pinned ? '是' : '否'}</td><td>${F(x.publish_time || x.publish_at || x.published_at)}</td><td>${x.ends_at ? F(x.ends_at) : '长期'}</td>
+      <td><button class="btn light an-edit" data-id="${x.id}">编辑</button>${st === 'published' ? `<button class="btn light an-withdraw" data-id="${x.id}">下线</button>` : `<button class="btn light an-pub" data-id="${x.id}">发布</button>`}<button class="btn light an-pin" data-id="${x.id}" data-v="${x.pinned ? 'false' : 'true'}">${x.pinned ? '取消置顶' : '置顶'}</button><button class="btn danger an-del" data-id="${x.id}">删除</button></td></tr>` }).join('') || '<tr><td colspan="8" class="muted">暂无公告</td></tr>'}</tbody></table>
+    <p class="muted">App 接口 GET /api/v1/announcements 只返回「已发布 + 发布时间已到 + 未过结束时间」的公告，不返回草稿 / 已下线 / 未来公告。</p>
+  </div>`
+  const readForm = () => ({ title: $('#anTitle').value.trim(), summary: $('#anSummary').value, body: $('#anBody').value, type: $('#anType').value, pinned: $('#anPinned').value === 'true', status: $('#anStatus').value, publishAt: $('#anPub').value ? new Date($('#anPub').value).toISOString() : null, endsAt: $('#anEnds').value ? new Date($('#anEnds').value).toISOString() : null })
+  $('#anCreate').onclick = async () => {
+    try {
+      if (a) { await NA.api('PATCH', '/api/admin/announcements/' + a.id, readForm()); window.__editAnn = null; flash('公告已保存') }
+      else { await NA.api('POST', '/api/admin/announcements', readForm()); flash('公告已保存') }
+      renderAnnouncements()
+    } catch (e) { flash(E(e.message), false) }
+  }
+  if ($('#anCancel')) $('#anCancel').onclick = () => { window.__editAnn = null; renderAnnouncements() }
+  document.querySelectorAll('.an-edit').forEach((b) => { b.onclick = () => { window.__editAnn = r.items.find((x) => String(x.id) === String(b.dataset.id)); renderAnnouncements() } })
+  document.querySelectorAll('.an-withdraw').forEach((b) => { b.onclick = async () => { try { await NA.api('POST', '/api/admin/announcements/' + b.dataset.id + '/withdraw', {}); flash('公告已下线（App 不再展示）'); renderAnnouncements() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.an-pub').forEach((b) => { b.onclick = async () => { try { await NA.api('POST', '/api/admin/announcements/' + b.dataset.id + '/publish', {}); flash('公告已发布'); renderAnnouncements() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.an-pin').forEach((b) => { b.onclick = async () => { try { await NA.api('PATCH', '/api/admin/announcements/' + b.dataset.id, { pinned: b.dataset.v === 'true' }); renderAnnouncements() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.an-del').forEach((b) => { b.onclick = async () => { if (!confirm('确认删除该公告？删除后不可恢复。')) return; try { await NA.api('DELETE', '/api/admin/announcements/' + b.dataset.id); flash('公告已删除'); renderAnnouncements() } catch (e) { flash(E(e.message), false) } } })
+}
+
+/* ---------- 维护状态（第二十轮一期升级：一键开关 + 编辑） ---------- */
+async function renderMaintenance() {
+  const r = await NA.api('GET', '/api/admin/maintenance'); const m = r.maintenance || {}
+  const aff = Array.isArray(m.affected) ? m.affected.join(',') : ''
+  const isOn = m.status === 'maintenance' || m.status === 'stopped' || m.status === 'ending'
+  $('#main').innerHTML = `<div class="card"><h2>维护模式</h2>
+    <div class="grid" style="margin-bottom:14px">
+      <div class="kpi"><div class="n">${isOn ? '维护中' : '正常运行'}</div><div class="l">当前状态（${E(m.status || 'normal')} / ${E(m.scope || 'full')}）</div></div>
+      <div class="kpi"><div class="n">${E(m.expected_end_at || '—')}</div><div class="l">预计恢复时间</div></div>
+      <div class="kpi"><div class="n">${F(m.updated_at)}</div><div class="l">最近更新</div></div>
+    </div>
+    <p class="row">
+      <button class="btn ${isOn ? 'light' : ''}" id="mtOn" data-testid="maintenance-on" ${m.status === 'maintenance' && m.scope === 'full' ? 'disabled' : ''}>一键开启全站维护</button>
+      <button class="btn ${isOn ? '' : 'light'}" id="mtOff" data-testid="maintenance-off" ${!isOn || m.status === 'normal' ? 'disabled' : ''}>一键关闭维护（恢复正常）</button>
+    </p>
+    <p class="muted">一键开启后 App 会显示维护弹窗（标题：系统维护中，除非下方填写了自定义标题）；关闭后 App 自动恢复正常（30 秒内自动复查）。单模块维护请选「单独模块」。</p>
+  </div>
+  <div class="card"><h2>维护内容编辑</h2>
+    <div class="form-row"><label>状态<select id="mtStatus"><option value="normal">正常运营</option><option value="maintenance">维护中</option><option value="ending">即将维护 / 即将停止运营</option><option value="stopped">停止运营</option></select></label>
+    <label>范围<select id="mtScope"><option value="full">全站</option><option value="partial">单独模块</option></select></label></div>
+    <div class="form-row"><label>维护标题<input id="mtTitle" type="text" value="${E(m.title || '')}" /></label><label>预计恢复时间<input id="mtEnd" type="text" value="${E(m.expected_end_at || '')}" placeholder="如 2026-12-23 04:00" /></label></div>
+    <div class="form-row"><label>维护原因<input id="mtReason" type="text" value="${E(m.reason || '')}" /></label><label>影响模块（逗号分隔：music,drama,tv,games）<input id="mtAff" type="text" value="${E(aff)}" /></label></div>
+    <label class="muted">维护说明<textarea id="mtDetail">${E(m.detail || '')}</textarea></label>
+    <p><button class="btn" id="mtSave">保存</button></p>
+    <p class="muted">App 接口：GET /api/v1/maintenance 返回 maintenance / title / message / estimatedRecoveryTime。网络故障不会被 App 当成维护。</p>
+  </div>`
+  $('#mtStatus').value = m.status || 'normal'; $('#mtScope').value = m.scope || 'full'
+  $('#mtOn').onclick = async () => { if (!confirm('确认一键开启全站维护？所有 App 用户将看到维护弹窗。')) return; try { await NA.api('POST', '/api/admin/maintenance/toggle', { on: true }); flash('已开启全站维护'); renderMaintenance() } catch (e) { flash(E(e.message), false) } }
+  $('#mtOff').onclick = async () => { try { await NA.api('POST', '/api/admin/maintenance/toggle', { on: false }); flash('已关闭维护，恢复正常运营'); renderMaintenance() } catch (e) { flash(E(e.message), false) } }
+  $('#mtSave').onclick = async () => {
+    try {
+      await NA.api('PUT', '/api/admin/maintenance', { status: $('#mtStatus').value, scope: $('#mtScope').value, title: $('#mtTitle').value, reason: $('#mtReason').value, expectedEndAt: $('#mtEnd').value, affected: $('#mtAff').value.split(',').map((x) => x.trim()).filter(Boolean), detail: $('#mtDetail').value })
+      flash('维护状态已保存'); renderMaintenance()
+    } catch (e) { flash(E(e.message), false) }
+  }
+}
+
+/* ---------- 版本更新管理（第二十轮一期新增） ---------- */
+async function renderVersions() {
+  const r = await NA.api('GET', '/api/admin/versions')
+  const ed = window.__editVer || null
+  $('#main').innerHTML = `<div class="card"><h2>版本更新管理</h2>
+    <div class="form-row"><label>版本号<input id="vNum" type="text" placeholder="如 0.2.0" value="${E(ed ? ed.version : '')}" /></label>
+      <label>下载地址（必须 HTTPS）<input id="vUrl" type="text" placeholder="https://…/app.apk" value="${E(ed ? ed.download_url : '')}" /></label>
+      <label>或上传 APK 到服务器<input id="vApkFile" type="file" accept=".apk,application/vnd.android.package-archive" /></label>
+      <label>是否强制更新<select id="vForce"><option value="false" ${ed && ed.force_update ? '' : 'selected'}>普通更新（可稍后）</option><option value="true" ${ed && ed.force_update ? 'selected' : ''}>强制更新</option></select></label></div>
+    <div class="form-row"><label>状态<select id="vStatus"><option value="published">发布</option><option value="draft">草稿</option><option value="withdrawn">下线</option></select></label>
+      <label>发布时间（可空=立即）<input id="vTime" type="datetime-local" value="${ed ? E(toLocalInput(ed.publish_time)) : ''}" /></label></div>
+    <label class="muted">更新说明<textarea id="vNotes">${E(ed ? ed.release_notes : '')}</textarea></label>
+    <p><button class="btn light" id="vUpload">⬆ 上传 APK</button> <span id="vUploadInfo" class="muted">${ed && ed.file_size ? '已上传文件 ' + NA.bytes(ed.file_size) : '选好 APK 点上传，成功自动填下载地址（上限 200MB）'}</span></p>
+    <div id="vProgressWrap" style="display:none;height:10px;background:rgba(255,255,255,.08);border-radius:6px;overflow:hidden;margin:6px 0"><div id="vProgress" style="height:100%;width:0;background:linear-gradient(90deg,#a3a3a3,#fff);transition:width .2s"></div></div>
+    <p><button class="btn" id="vSave">${ed ? '保存修改' : '发布版本'}</button> ${ed ? '<button class="btn light" id="vCancel">取消编辑</button>' : ''}</p>
+    <table><thead><tr><th>ID</th><th>版本号</th><th>下载地址</th><th>文件大小</th><th>强制</th><th>状态</th><th>发布时间</th><th>更新说明</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((v) => `<tr><td>${v.id}</td><td>${E(v.version)}</td><td style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${E(v.download_url)}</td><td>${v.file_size ? NA.bytes(v.file_size) : '—'}</td><td>${v.force_update ? '<span class="tag err">强制</span>' : '普通'}</td><td>${E(v.status)}</td><td>${F(v.publish_time)}</td><td>${E((v.release_notes || '').slice(0, 40))}</td>
+      <td><button class="btn light v-edit" data-id="${v.id}">编辑</button>${v.status === 'published' ? `<button class="btn light v-withdraw" data-id="${v.id}">下线</button>` : `<button class="btn light v-pub" data-id="${v.id}">发布</button>`}<button class="btn danger v-del" data-id="${v.id}">删除</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">暂无版本记录</td></tr>'}</tbody></table>
+    <p class="muted">App 接口：GET /api/v1/version（未登录可访问）返回最新已发布且到时间的版本。App 只提示更新，不自动安装 APK。</p>
+  </div>`
+  $('#vStatus').value = ed ? ed.status : 'published'
+  window.__apkMeta = ed ? { fileSize: ed.file_size || null, fileSha256: ed.file_sha256 || '', fileName: ed.file_name || '' } : {}
+  $('#vUpload').onclick = () => {
+    const f = $('#vApkFile').files[0]
+    if (!f) return flash('先选择 APK 文件', false)
+    if (!/\.apk$/i.test(f.name)) return flash('只能上传 .apk 文件', false)
+    if (f.size > 200 * 1024 * 1024) return flash('APK 不能超过 200MB', false)
+    const fd = new FormData(); fd.append('version', $('#vNum').value.trim()); fd.append('file', f)
+    const xhr = new XMLHttpRequest(); xhr.open('POST', '/api/admin/versions/upload-apk')
+    xhr.setRequestHeader('authorization', 'Bearer ' + NA.token())
+    $('#vProgressWrap').style.display = 'block'; $('#vUpload').disabled = true
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) { const pct = Math.round(e.loaded / e.total * 100); $('#vProgress').style.width = pct + '%'; $('#vUploadInfo').textContent = '上传中 ' + pct + '%（' + NA.bytes(e.loaded) + ' / ' + NA.bytes(e.total) + '）' } }
+    xhr.onload = () => {
+      $('#vUpload').disabled = false
+      let d = null; try { d = JSON.parse(xhr.responseText) } catch {}
+      if (xhr.status >= 200 && xhr.status < 300 && d && d.ok) {
+        $('#vUrl').value = d.downloadUrl
+        window.__apkMeta = { fileSize: d.size, fileSha256: d.sha256, fileName: d.fileName }
+        $('#vUploadInfo').textContent = '✅ 上传成功 ' + NA.bytes(d.size) + '，下载地址已自动填好，点发布版本即可'
+        flash('APK 上传成功')
+      } else { $('#vProgressWrap').style.display = 'none'; flash(E(d && d.error ? d.error.message : '上传失败 HTTP ' + xhr.status), false) }
+    }
+    xhr.onerror = () => { $('#vUpload').disabled = false; $('#vProgressWrap').style.display = 'none'; flash('上传失败，网络错误', false) }
+    xhr.send(fd)
+  }
+  $('#vSave').onclick = async () => {
+    const body = { version: $('#vNum').value.trim(), downloadUrl: $('#vUrl').value.trim(), releaseNotes: $('#vNotes').value, forceUpdate: $('#vForce').value === 'true', status: $('#vStatus').value, publishTime: $('#vTime').value ? new Date($('#vTime').value).toISOString() : null, ...(window.__apkMeta || {}) }
+    try { if (ed) { await NA.api('PATCH', '/api/admin/versions/' + ed.id, body); window.__editVer = null; flash('版本已保存') } else { await NA.api('POST', '/api/admin/versions', body); flash('版本已发布') } renderVersions() } catch (e) { flash(E(e.message), false) }
+  }
+  if ($('#vCancel')) $('#vCancel').onclick = () => { window.__editVer = null; renderVersions() }
+  document.querySelectorAll('.v-edit').forEach((b) => { b.onclick = () => { window.__editVer = r.items.find((x) => String(x.id) === String(b.dataset.id)); renderVersions() } })
+  document.querySelectorAll('.v-withdraw').forEach((b) => { b.onclick = async () => { await NA.api('PATCH', '/api/admin/versions/' + b.dataset.id, { status: 'withdrawn' }); flash('版本已下线'); renderVersions() } })
+  document.querySelectorAll('.v-pub').forEach((b) => { b.onclick = async () => { await NA.api('PATCH', '/api/admin/versions/' + b.dataset.id, { status: 'published' }); flash('版本已发布'); renderVersions() } })
+  document.querySelectorAll('.v-del').forEach((b) => { b.onclick = async () => { if (!confirm('确认删除该版本记录？')) return; await NA.api('DELETE', '/api/admin/versions/' + b.dataset.id); renderVersions() } })
+}
+
+/* ---------- 反馈管理（第二十轮一期新增） ---------- */
+const FB_TYPES = { bug: '问题反馈', feature: '功能建议', content: '内容相关', experience: '体验建议', other: '其他' }
+const FB_STATUS = { pending: '待处理', processing: '处理中', resolved: '已处理' }
+let fbFilter = { type: '', status: '', q: '' }
+async function renderFeedback() {
+  const p = new URLSearchParams(); if (fbFilter.type) p.set('type', fbFilter.type); if (fbFilter.status) p.set('status', fbFilter.status); if (fbFilter.q) p.set('q', fbFilter.q)
+  const r = await NA.api('GET', '/api/admin/feedback?' + p.toString())
+  $('#main').innerHTML = `<div class="card"><h2>反馈管理</h2>
+    <div class="row"><select id="fbType"><option value="">全部类型</option>${Object.keys(FB_TYPES).map((k) => `<option value="${k}" ${fbFilter.type === k ? 'selected' : ''}>${FB_TYPES[k]}</option>`).join('')}</select>
+    <select id="fbStatus"><option value="">全部状态</option>${Object.keys(FB_STATUS).map((k) => `<option value="${k}" ${fbFilter.status === k ? 'selected' : ''}>${FB_STATUS[k]}</option>`).join('')}</select>
+    <input id="fbQ" type="text" placeholder="搜索标题 / 内容" value="${E(fbFilter.q)}" /><button class="btn light" id="fbGo">筛选</button><span class="muted">共 ${r.total} 条</span></div>
+    <table><thead><tr><th>ID</th><th>类型</th><th>标题</th><th>提交用户</th><th>版本</th><th>状态</th><th>提交时间</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((f) => `<tr><td>${f.id}</td><td>${E(FB_TYPES[f.type] || f.type)}</td><td>${E(f.title)}</td><td>${E(f.user_nickname || f.user_username || '未登录用户')}</td><td>${E(f.app_version || '-')}</td><td><span class="tag ${f.status === 'resolved' ? 'ok' : f.status === 'processing' ? 'warn' : ''}">${FB_STATUS[f.status] || f.status}</span></td><td>${F(f.created_at)}</td><td><button class="btn light fb-view" data-id="${f.id}">详情 / 回复</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">暂无反馈</td></tr>'}</tbody></table>
+  </div><div id="fbDetail"></div>`
+  $('#fbGo').onclick = () => { fbFilter = { type: $('#fbType').value, status: $('#fbStatus').value, q: $('#fbQ').value.trim() }; renderFeedback() }
+  document.querySelectorAll('.fb-view').forEach((b) => { b.onclick = () => showFeedback(b.dataset.id) })
+}
+async function showFeedback(id) {
+  const r = await NA.api('GET', '/api/admin/feedback/' + id); const f = r.item
+  $('#fbDetail').innerHTML = `<div class="card"><h2>反馈详情 #${f.id}</h2>
+    <p><b>${E(f.title)}</b> <span class="muted">· ${E(FB_TYPES[f.type] || f.type)} · ${F(f.created_at)} · 提交版本 ${E(f.app_version || '-')} · 联系方式 ${E(f.contact || '未填写')}</span></p>
+    <p style="white-space:pre-wrap;line-height:1.7">${E(f.content)}</p>
+    <div class="form-row"><label>状态<select id="fbSt"><option value="pending" ${f.status === 'pending' ? 'selected' : ''}>待处理</option><option value="processing" ${f.status === 'processing' ? 'selected' : ''}>处理中</option><option value="resolved" ${f.status === 'resolved' ? 'selected' : ''}>已处理</option></select></label></div>
+    <label class="muted">管理员回复（App 用户可见）<textarea id="fbReply">${E(f.reply || '')}</textarea></label>
+    <p><button class="btn" id="fbSave">保存处理结果与回复</button></p>
+    ${f.replied_at ? `<p class="muted">上次回复：${F(f.replied_at)}</p>` : ''}
+  </div>`
+  $('#fbSave').onclick = async () => { try { await NA.api('PATCH', '/api/admin/feedback/' + id, { status: $('#fbSt').value, reply: $('#fbReply').value }); flash('反馈处理已保存'); renderFeedback(); showFeedback(id) } catch (e) { flash(E(e.message), false) } }
+}
+
+/* ---------- 数据源管理 ---------- */
+/* ---------- 数据源管理 + 智能调度（第二十一轮二期 + 第二十三轮 v3 数据源升级） ---------- */
+const HEALTH_LABEL = { unknown: '未知', healthy: '健康', degraded: '波动', unhealthy: '异常', disabled_auto: '自动禁用' }
+const HEALTH_TAG = { unknown: '', healthy: 'ok', degraded: 'warn', unhealthy: 'err', disabled_auto: 'err' }
+const DISPATCH_ACTION_LABEL = { check_ok: '巡检成功', check_fail: '巡检失败', auto_disable: '自动禁用', auto_enable: '自动恢复', manual_disable: '人工禁用', manual_enable: '人工启用' }
+const SRC_TYPE_LABEL = { vod: 'VOD', live: '直播', music: '音乐', tvbox: 'TVBox', novel: '小说', comic: '漫画', shortdrama: '短剧' }
+const SRC_TYPE_OPTS = ['vod', 'live', 'music', 'tvbox', 'novel', 'comic', 'shortdrama']
+// 第二十四轮 · 全分类源导入：数据源页按分类筛选（听歌/追剧/短剧/小说/漫画/直播）
+const SRC_CAT_FILTER = [['', '全部'], ['music', '听歌'], ['vod', '追剧'], ['shortdrama', '短剧'], ['novel', '小说'], ['comic', '漫画'], ['live', '直播']]
+let srcTypeFilter = ''
+function fmtMs(v) { if (v === null || v === undefined) return '—'; return v + ' ms' }
+function srcBadge(s) {
+  if (!s.enabled) return '<span class="tag">未启用</span>'
+  const rs = String(s.request_status || '')
+  if (rs === '200' || /^2\d\d$|^3\d\d$/.test(rs)) return '<span class="tag ok">可用</span>'
+  if (rs === 'timeout') return '<span class="tag warn">超时</span>'
+  if (rs) return '<span class="tag err">异常</span>'
+  return '<span class="tag">未测速</span>'
+}
+async function renderSources() {
+  const [r, h] = await Promise.all([NA.api('GET', '/api/admin/sources' + (srcTypeFilter ? '?type=' + encodeURIComponent(srcTypeFilter) : '')), NA.api('GET', '/api/admin/sources/health')])
+  const st = h.settings || {}
+  const ed = window.__editSrc || null
+  const items = (r.items || [])
+  const srcFilter = window.__srcFilter || 'usable'
+  const srcQ = (window.__srcQ || '').trim().toLowerCase()
+  const isIncompat = (x) => x.config_status === 'unsupported' || String(x.compat || '').includes('仅TVBox')
+  const srcCounts = { all: items.length, usable: items.filter((x) => x.enabled).length, incompat: items.filter(isIncompat).length, live: items.filter((x) => x.source_type === 'live').length, vod: items.filter((x) => x.source_type === 'vod' || (x.source_type === 'tvbox' && x.enabled)).length }
+  const shownItems = items.filter((x) => {
+    if (srcFilter === 'usable' && !x.enabled) return false
+    if (srcFilter === 'incompat' && !isIncompat(x)) return false
+    if (srcFilter === 'live' && x.source_type !== 'live') return false
+    if (srcFilter === 'vod' && !(x.source_type === 'vod' || (x.source_type === 'tvbox' && x.enabled))) return false
+    if (srcQ && !String(x.name || '').toLowerCase().includes(srcQ)) return false
+    return true
+  })
+  const srcTab = (k, label) => `<button class="btn ${srcFilter === k ? '' : 'light'} sr-filter" data-f="${k}" style="border-radius:99px">${label} <span class="tag">${srcCounts[k]}</span></button>`
+  $('#main').innerHTML = `<div class="card" data-testid="sources-panel"><h2>数据源管理 <span class="muted">（第二十三轮 v3：源地址 / 类型 / 测速 / TVBox 导入）</span></h2>
+    <div class="row" data-testid="source-type-filter">${SRC_CAT_FILTER.map(([v, lb]) => `<button class="btn ${srcTypeFilter === v ? "" : "light"} sr-catfilter" data-srctype="${v}" data-testid="sr-cat-${v || "all"}">${lb}</button>`).join('')}<span class="muted">（当前分类 ${SRC_TYPE_LABEL[srcTypeFilter] || (srcTypeFilter === 'tvbox' ? 'TVBox' : '全部')} · 共 ${items.length} 条）</span></div>
+    <div class="form-row">
+      <label>名称<input id="srName" type="text" value="${E(ed ? ed.name : '')}" /></label>
+      <label>类型<select id="srType">${SRC_TYPE_OPTS.map((t) => `<option value="${t}" ${((ed && ed.source_type) || 'vod') === t ? 'selected' : ''}>${SRC_TYPE_LABEL[t]}</option>`).join('')}</select></label>
+      <label>源地址 api_url（http/https）<input id="srApi" type="text" placeholder="https://…/api.php/provide/vod/" value="${E(ed ? ed.api_url : '')}" /></label>
+      <label>分类<input id="srCat" type="text" placeholder="可选，如 电影/剧集" value="${E(ed ? ed.category : '')}" /></label>
+      <label>排序（小在前）<input id="srSort" type="text" value="${ed ? ed.sort_order : 0}" /></label>
+      <label>启用<select id="srEn"><option value="true" ${ed ? (ed.enabled ? 'selected' : '') : 'selected'}>启用</option><option value="false" ${ed && !ed.enabled ? 'selected' : ''}>停用</option></select></label>
+    </div>
+    <div class="form-row">
+      <label>内部标识（唯一；同 internal_key 的 TVBox 导入会更新而不重复建）<input id="srKey" type="text" value="${E(ed ? ed.internal_key : '')}" /></label>
+      <label>配置状态<input id="srCfg" type="text" value="${E(ed ? ed.config_status : 'ok')}" /></label>
+      <label>兼容情况<input id="srCompat" type="text" value="${E(ed ? ed.compat : '')}" /></label>
+      <label>错误信息<input id="srErr" type="text" value="${E(ed ? ed.error : '')}" /></label>
+    </div>
+    <p class="row"><button class="btn" id="srSave" data-testid="source-save">${ed ? '保存修改' : '新增数据源'}</button>${ed ? '<button class="btn light" id="srCancel">取消编辑</button>' : ''}<button class="btn light" id="srCheckAll" data-testid="sources-check-all">一键测速（全部）</button></p>
+    <p class="muted">一键测速：服务端逐个请求源（VOD 用 ?ac=list，超时 5 秒），更新 request_status / response_ms / last_checked_at。测速只验证 HTTP 可达，不代表播放成功。</p>
+    <div id="checkAllResult"></div>
+    <div class="card" style="background:rgba(255,255,255,.03);border:1px solid var(--line)" data-testid="tvbox-import-panel">
+      <h2 style="font-size:14px">TVBox 配置导入</h2>
+      <div class="form-row"><label style="flex:1 1 100%">TVBox 配置 URL（http/https，不写死任何地址）<input id="tbUrl" type="text" placeholder="https://…/tv.json" data-testid="tvbox-url" /></label></div>
+      <p class="row"><button class="btn" id="tbImport" data-testid="tvbox-import">导入 TVBox 配置</button></p>
+      <hr style="border:0;border-top:1px solid var(--line);margin:12px 0" />
+      <div class="form-row"><label style="flex:1 1 100%">或上传 TVBox 配置文件（.json，≤5MB；服务器连不上 DDNS 时用这个）<input id="tbFile" type="file" accept=".json,application/json,text/plain" data-testid="tvbox-file" /></label></div>
+      <p class="row"><button class="btn" id="tbFileImport" data-testid="tvbox-file-import">上传并导入 TVBox 文件</button></p>
+      <p class="muted">type 0/1 → 启用入库；type 3 → 标「仅TVBox客户端」启用=false（不执行 spider jar，不假装可用）；lives → 直播源；同 internal_key 幂等更新。导入会按配置里的 sites/lives 逐条写入本表。</p>
+      <div id="tbImportResult"></div>
+    </div>
+    <p class="row" style="flex-wrap:wrap;gap:8px">${srcTab('usable', '可用')}${srcTab('all', '全部')}${srcTab('vod', '影视')}${srcTab('live', '直播')}${srcTab('incompat', '不兼容')}</p>
+    <div class="form-row"><label style="flex:1 1 100%">搜索名称<input id="srSearch" type="text" placeholder="输入名称过滤，如 非凡 / 直播" value="${E(window.__srcQ || '')}" /></label></div>
+    <p class="muted">当前显示 ${shownItems.length} / 共 ${items.length} 条${srcFilter === 'usable' ? '（默认只看可用，不兼容源已隐藏）' : ''}</p>
+    <table class="tbl-compact" data-testid="sources-table"><thead><tr><th>ID</th><th>名称</th><th>类型</th><th>源地址</th><th>分类</th><th>状态</th><th>响应</th><th>排序</th><th>启用</th><th>最近检查</th><th>操作</th></tr></thead>
+    <tbody>${shownItems.map((s) => `<tr data-srcid="${s.id}">
+      <td>${s.id}</td><td>${E(s.name)}${s.compat ? '<div class="muted">' + E(String(s.compat).slice(0, 40)) + '</div>' : ''}</td>
+      <td><span class="tag">${SRC_TYPE_LABEL[s.source_type] || E(s.source_type || 'vod')}</span></td>
+      <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis" title="${E(s.api_url || '')}">${s.api_url ? E(String(s.api_url).slice(0, 80)) : '<span class="muted">—</span>'}</td>
+      <td>${E(s.category || '—')}</td>
+      <td>${srcBadge(s)}${s.last_error ? '<div class="muted">' + E(String(s.last_error).slice(0, 40)) + '</div>' : ''}</td>
+      <td>${fmtMs(s.response_ms)}</td><td>${s.sort_order ?? 0}</td>
+      <td><button class="btn light sr-tog" data-id="${s.id}" data-e="${s.enabled ? 'false' : 'true'}">${s.enabled ? '启用中（点停用）' : '停用（点启用）'}</button></td>
+      <td>${F(s.last_checked_at)}</td>
+      <td><button class="btn light sr-edit" data-id="${s.id}">编辑</button><button class="btn danger sr-del" data-id="${s.id}" data-name="${E(s.name)}">删除</button></td></tr>`).join('') || '<tr><td colspan="11" class="muted">该筛选下暂无数据源</td></tr>'}</tbody></table>
+    <p class="muted">未经确认授权的内容来源不得自动启用；不得绕过付费、登录、DRM 或访问保护。此表只后台可见，App 只能拿到 GET /api/v1/sources 的启用源（name/type/apiUrl/category/sortOrder）。</p>
+  </div>
+  <div class="card" data-testid="scheduler-status"><h2>调度状态 <span class="muted">（第二十四轮 · 定时器随进程）</span></h2><div id="schedStatus"><p class="muted">加载中…</p></div></div>
+  <div class="card" data-testid="dispatch-panel"><h2>智能调度 <span class="muted">（第二期）</span></h2>
+    <div class="grid" style="margin-bottom:14px">
+      <div class="kpi"><div class="n">${(h.items || []).filter((x) => x.health === 'healthy').length}</div><div class="l">健康来源</div></div>
+      <div class="kpi"><div class="n">${(h.items || []).filter((x) => x.health === 'disabled_auto').length}</div><div class="l">自动禁用</div></div>
+      <div class="kpi"><div class="n">${(h.items || []).filter((x) => x.manual_disabled).length}</div><div class="l">人工禁用</div></div>
+      <div class="kpi"><div class="n">${st.enabled ? '运行中' : '已暂停'}</div><div class="l">定时巡检 · 每 ${st.interval_seconds}s</div></div>
+    </div>
+    <div class="form-row">
+      <label>定时巡检<select id="dsEnabled"><option value="true" ${st.enabled ? 'selected' : ''}>启用</option><option value="false" ${!st.enabled ? 'selected' : ''}>暂停</option></select></label>
+      <label>巡检间隔（秒）<input id="dsInterval" type="text" value="${st.interval_seconds}" /></label>
+      <label>请求超时（毫秒）<input id="dsTimeout" type="text" value="${st.timeout_ms}" /></label>
+      <label>连续失败阈值<input id="dsFail" type="text" value="${st.fail_threshold}" /></label>
+      <label>恢复成功阈值<input id="dsRecover" type="text" value="${st.recover_threshold}" /></label>
+      <label>最大并发<input id="dsConc" type="text" value="${st.max_concurrency}" /></label>
+    </div>
+    <p class="row"><button class="btn light" id="dsSave">保存调度设置</button><button class="btn" id="dsRun" data-testid="dispatch-run">立即巡检全部</button></p>
+    <p class="muted">说明：只对 api_url（或内部标识兜底）是 http(s) 地址的数据源做 HTTP 可达性探测（不是播放成功验证）；连续失败达到阈值 → 自动暂时禁用；自动禁用后再连续成功达到恢复阈值 → 自动恢复；管理员人工禁用的数据源永远不会被自动恢复。单次请求超时有上限，并发受限，调度带运行锁不重复执行。</p>
+  </div>
+  <div class="card"><h2>数据源健康状态</h2>
+    <table class="tbl-compact" data-testid="source-health-table"><thead><tr><th>ID</th><th>名称</th><th>内部标识</th><th>健康</th><th>启用</th><th>最近响应</th><th>连续失败</th><th>最近成功</th><th>最近失败</th><th>最近检查</th><th>操作</th></tr></thead>
+    <tbody>${(h.items || []).map((x) => {
+      const hint = x.manual_disabled ? '<div class="muted">人工禁用</div>' : (x.auto_disabled ? '<div class="muted">自动禁用 · ' + E(x.auto_reason || '') + '</div>' : '')
+      return `<tr data-sid="${x.id}"><td>${x.id}</td><td>${E(x.name)}${hint}</td><td>${E(x.internal_key)}</td>
+      <td><span class="tag ${HEALTH_TAG[x.health] || ''}" data-testid="health-${x.id}">${HEALTH_LABEL[x.health] || E(x.health)}</span></td>
+      <td>${x.enabled ? '是' : '否'}</td><td>${fmtMs(x.last_latency_ms)}</td><td>${x.consecutive_failures}</td><td>${F(x.last_ok_at)}</td><td>${F(x.last_fail_at)}</td><td>${F(x.last_checked_at)}</td>
+      <td><button class="btn light ds-check" data-id="${x.id}">测速</button>${x.manual_disabled ? `<button class="btn light ds-enable" data-id="${x.id}">人工启用</button>` : `<button class="btn danger ds-disable" data-id="${x.id}">人工禁用</button>`}</td></tr>`
+    }).join('') || '<tr><td colspan="11" class="muted">暂无数据源</td></tr>'}</tbody></table>
+  </div>
+  <div class="card"><h2>调度日志（最近 50 条）</h2><div id="dsLogs"><p class="muted">加载中…</p></div></div>`
+  document.querySelectorAll('.sr-filter').forEach((b) => { b.onclick = () => { window.__srcFilter = b.dataset.f; renderSources() } })
+  document.querySelectorAll('.sr-catfilter').forEach((b) => { b.onclick = () => { srcTypeFilter = b.dataset.srctype || ''; window.__editSrc = null; renderSources() } })
+  // 第二十四轮：调度状态（scheduler state + 最近运行）
+  try {
+    const ss = await NA.api('GET', '/api/admin/sources/dispatch/status')
+    const sc = ss.scheduler || {}
+    const lr = sc.lastRun || null
+    const e1 = $('#schedStatus'); if (e1) e1.innerHTML = `<div class="grid">
+      <div class="kpi"><div class="n">${sc.running ? '运行中' : '未启动'}</div><div class="l">调度器（进程内定时器）</div></div>
+      <div class="kpi"><div class="n">${Math.round((sc.intervalSeconds || 1800) / 60)} 分钟</div><div class="l">巡检间隔（可配）</div></div>
+      <div class="kpi"><div class="n">${lr ? F(lr.started_at) : '—'}</div><div class="l">最近一次调度运行${lr ? '（' + E(lr.trigger) + ' · 检查 ' + lr.checked + ' · 成功 ' + lr.ok_count + ' · 失败 ' + lr.fail_count + '）' : ''}</div></div>
+      <div class="kpi"><div class="n">${sc.nextRunAt ? F(sc.nextRunAt) : '—'}</div><div class="l">下次预计运行</div></div>
+    </div>
+    <p class="muted">沙盒无 systemd：定时器随 Node 进程（start.sh 拉起），重启后按 dispatch_runs 的最近一次记录恢复节奏。连续失败 ${st.fail_threshold} 次自动停用、恢复成功自动启用，都写调度日志。</p>`
+  } catch (e) { const e1 = $('#schedStatus'); if (e1) e1.innerHTML = '<p class="muted">调度状态加载失败</p>' }
+
+  const srSearchEl = $('#srSearch'); if (srSearchEl) srSearchEl.oninput = () => { window.__srcQ = srSearchEl.value; const pos = srSearchEl.selectionStart; renderSources().then(() => { const e2 = $('#srSearch'); if (e2) { e2.focus(); try { e2.setSelectionRange(pos, pos) } catch {} } }) }
+  // 数据源 新增/保存
+  $('#srSave').onclick = async () => {
+    const body = { name: $('#srName').value.trim(), sourceType: $('#srType').value, apiUrl: $('#srApi').value.trim(), category: $('#srCat').value.trim(), sortOrder: Number($('#srSort').value) || 0, enabled: $('#srEn').value === 'true', internalKey: $('#srKey').value.trim(), configStatus: $('#srCfg').value, compat: $('#srCompat').value, error: $('#srErr').value }
+    try {
+      if (ed) { await NA.api('PATCH', '/api/admin/sources/' + ed.id, body); window.__editSrc = null; flash('数据源已保存') }
+      else { await NA.api('POST', '/api/admin/sources', body); flash('数据源已新增') }
+      renderSources()
+    } catch (e) { flash(E(e.message), false) }
+  }
+  if ($('#srCancel')) $('#srCancel').onclick = () => { window.__editSrc = null; renderSources() }
+  document.querySelectorAll('.sr-edit').forEach((b) => { b.onclick = () => { window.__editSrc = items.find((x) => String(x.id) === String(b.dataset.id)); renderSources() } })
+  document.querySelectorAll('.sr-tog').forEach((b) => { b.onclick = async () => { try { await NA.api('PATCH', '/api/admin/sources/' + b.dataset.id, { enabled: b.dataset.e === 'true' }); renderSources() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.sr-del').forEach((b) => { b.onclick = async () => { if (!confirm('确认删除该数据源「' + (b.dataset.name || '') + '」？删除后不可恢复。')) return; try { await NA.api('DELETE', '/api/admin/sources/' + b.dataset.id); flash('已删除数据源'); renderSources() } catch (e) { flash(E(e.message), false) } } })
+
+  // 一键测速
+  $('#srCheckAll').onclick = async () => {
+    const el = $('#checkAllResult'); if (el) el.innerHTML = '<p class="muted">测速中…（逐个请求，最多 5 秒/源）</p>'
+    try {
+      const res = await NA.api('POST', '/api/admin/sources/check-all', {})
+      if (el) el.innerHTML = `<table class="tbl-compact" data-testid="check-all-result"><thead><tr><th>ID</th><th>名称</th><th>结果</th><th>状态</th><th>响应</th><th>错误</th></tr></thead><tbody>${(res.results || []).map((x) => `<tr><td>${x.id}</td><td>${E(x.name)}</td><td><span class="tag ${x.ok ? 'ok' : 'err'}">${x.ok ? '可达' : '失败'}</span></td><td>${E(String(x.status || ''))}</td><td>${x.responseMs === null || x.responseMs === undefined ? '—' : x.responseMs + ' ms'}</td><td>${E(x.error || '')}</td></tr>`).join('')}</tbody></table>`
+      flash('测速完成：' + res.okCount + '/' + res.total + ' 可达')
+      const keep = el ? el.innerHTML : ''
+      renderSources().then(() => { const e2 = $('#checkAllResult'); if (e2) e2.innerHTML = keep })
+    } catch (e) { if (el) el.innerHTML = ''; flash(E(e.message), false) }
+  }
+  // TVBox 导入
+  $('#tbImport').onclick = async () => {
+    const el = $('#tbImportResult'); if (el) el.innerHTML = '<p class="muted">拉取并解析 TVBox 配置中…</p>'
+    try {
+      const res = await NA.api('POST', '/api/admin/sources/import-tvbox', { url: $('#tbUrl').value.trim() })
+      if (el) el.innerHTML = `<div class="msg ok" data-testid="tvbox-import-result">导入完成：新增 ${res.added} · 更新 ${res.updated}（其中不兼容更新 ${res.incompatibleUpdated ?? 0}）· 不兼容 ${res.incompatible} · 跳过 ${res.skipped}（sites ${res.sites} / type1 ${res.type1} / type3 ${res.type3} / lives ${res.lives}）</div>`
+      flash('TVBox 导入完成')
+      await renderSources()
+      const e2 = $('#tbImportResult'); if (e2) e2.innerHTML = `<div class="msg ok" data-testid="tvbox-import-result">导入完成：新增 ${res.added} · 更新 ${res.updated}（其中不兼容更新 ${res.incompatibleUpdated ?? 0}）· 不兼容 ${res.incompatible} · 跳过 ${res.skipped}（sites ${res.sites} / type1 ${res.type1} / type3 ${res.type3} / lives ${res.lives}）</div>`
+    } catch (e) { if (el) el.innerHTML = ''; flash(E(e.message), false) }
+  }
+  $('#tbFileImport').onclick = async () => {
+    const el = $('#tbImportResult'); const f = $('#tbFile')?.files?.[0]
+    if (!f) { flash('请先选择 TVBox 配置文件（.json）', false); return }
+    if (el) el.innerHTML = '<p class="muted">上传并解析 TVBox 配置中…</p>'
+    try {
+      const res = await NA.upload('/api/admin/sources/import-tvbox-file', f)
+      flash('TVBox 文件导入完成')
+      await renderSources()
+      const e2 = $('#tbImportResult'); if (e2) e2.innerHTML = `<div class="msg ok" data-testid="tvbox-import-result">导入完成：新增 ${res.added} · 更新 ${res.updated}（其中不兼容更新 ${res.incompatibleUpdated ?? 0}）· 不兼容 ${res.incompatible} · 跳过 ${res.skipped}（sites ${res.sites} / type1 ${res.type1} / type3 ${res.type3} / lives ${res.lives}）</div>`
+    } catch (e) { if (el) el.innerHTML = ''; flash(E(e.message), false) }
+  }
+  // 智能调度（二期）
+  $('#dsSave').onclick = async () => {
+    try { await NA.api('PUT', '/api/admin/sources/dispatch/settings', { enabled: $('#dsEnabled').value === 'true', intervalSeconds: Number($('#dsInterval').value), timeoutMs: Number($('#dsTimeout').value), failThreshold: Number($('#dsFail').value), recoverThreshold: Number($('#dsRecover').value), maxConcurrency: Number($('#dsConc').value) }); flash('调度设置已保存'); renderSources() } catch (e) { flash(E(e.message), false) }
+  }
+  $('#dsRun').onclick = async () => {
+    try { const res = await NA.api('POST', '/api/admin/sources/dispatch/run', {}); flash(res.skipped ? '已有巡检在执行，已跳过本次（防重复运行）' : '巡检完成：本次检查 ' + (res.checked || 0) + ' 个数据源'); renderSources() } catch (e) { flash(E(e.message), false) }
+  }
+  document.querySelectorAll('.ds-check').forEach((b) => { b.onclick = async () => { try { const res = await NA.api('POST', '/api/admin/sources/' + b.dataset.id + '/check', {}); const x = res.result; if (x.skipped) flash(x.reason === 'manual_disabled' ? '该数据源已被人工禁用，请先人工启用再测速' : '该数据源未配置可探测的 http(s) 地址（api_url 或内部标识需为 http(s) 地址才能测速），已跳过', false); else flash('测速完成：' + (x.ok ? '可达' : '失败') + ' · ' + x.latencyMs + ' ms · 健康 ' + (HEALTH_LABEL[x.health] || x.health) + (x.error ? ' · ' + x.error : ''), x.ok); renderSources() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.ds-disable').forEach((b) => { b.onclick = async () => { if (!confirm('确认人工禁用该数据源？人工禁用优先级最高，自动恢复不会覆盖，需要手动再启用。')) return; try { await NA.api('POST', '/api/admin/sources/' + b.dataset.id + '/disable', { reason: prompt('禁用原因（可选）') || '' }); flash('已人工禁用'); renderSources() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.ds-enable').forEach((b) => { b.onclick = async () => { try { await NA.api('POST', '/api/admin/sources/' + b.dataset.id + '/enable', {}); flash('已人工启用'); renderSources() } catch (e) { flash(E(e.message), false) } } })
+  try {
+    const lg = await NA.api('GET', '/api/admin/sources/dispatch/logs?limit=50')
+    const el = $('#dsLogs'); if (el) el.innerHTML = `<table><thead><tr><th>时间</th><th>数据源</th><th>动作</th><th>详情</th></tr></thead><tbody>${lg.items.map((l) => `<tr><td>${F(l.created_at)}</td><td>${E(l.source_name)}</td><td><span class="tag ${l.action === 'auto_disable' || l.action === 'manual_disable' || l.action === 'check_fail' ? 'err' : l.action === 'auto_enable' || l.action === 'manual_enable' || l.action === 'check_ok' ? 'ok' : ''}">${DISPATCH_ACTION_LABEL[l.action] || E(l.action)}</span></td><td>${E(JSON.stringify(l.detail || {}))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">暂无调度日志</td></tr>'}</tbody></table>`
+  } catch (e) { const el = $('#dsLogs'); if (el) el.innerHTML = '<p class="muted">日志加载失败</p>' }
+}
+
+/* ---------- 服务器管理 ---------- */
+async function renderServer() {
+  const r = await NA.api('GET', '/api/admin/server')
+  const bar = (pct) => { const v = Math.min(100, Math.max(0, Number(pct) || 0)); const c = v >= 90 ? '#f87171' : v >= 80 ? '#fbbf24' : '#e5e5e5'; return `<div style="height:8px;border-radius:99px;background:rgba(255,255,255,.08);margin-top:10px;overflow:hidden"><div style="height:100%;width:${v}%;border-radius:99px;background:${c}"></div></div>` }
+  $('#main').innerHTML = `<div class="card"><h2>服务器管理</h2>
+    <div class="grid">
+      <div class="kpi"><div class="n">${r.server.cpu.count}</div><div class="l">CPU 配额（核）</div></div>
+      <div class="kpi"><div class="n">${B(r.server.memory.processUsed ?? r.server.memory.used)}</div><div class="l">进程内存</div></div>
+      <div class="kpi"><div class="n" style="font-size:20px">${B(r.server.memory.used)} / ${B(r.server.memory.total)}</div><div class="l">内存已用（配额 ${r.server.memory.percent}%）</div>${bar(r.server.memory.percent)}</div>
+      <div class="kpi"><div class="n" style="font-size:20px">${r.server.disk ? B(r.server.disk.used) + ' / ' + B(r.server.disk.total) : '—'}</div><div class="l">磁盘已用（应用占用 ${r.server.disk ? r.server.disk.percent + '%' : ''}）</div>${r.server.disk ? bar(r.server.disk.percent) : ''}</div>
+      <div class="kpi"><div class="n">${r.server.uptime}s</div><div class="l">API 运行时间</div></div>
+      <div class="kpi"><div class="n">${E(r.database.status)}</div><div class="l">数据库状态 · ${r.database.latencyMs ?? '—'}ms</div></div>
+    </div>
+    <p class="muted">主机名：${E(r.server.hostname)} · Node ${E(r.server.node)} · ${E(r.server.platform)} · PID ${r.api.pid}</p>
+  </div>
+  <div class="card"><h2>最近异常记录</h2>${r.errors.length ? '<table><thead><tr><th>时间</th><th>操作</th><th>对象</th></tr></thead><tbody>' + r.errors.map((e) => `<tr><td>${F(e.created_at)}</td><td>${E(e.action)}</td><td>${E(e.target)} ${E(JSON.stringify(e.detail))}</td></tr>`).join('') + '</tbody></table>' : '<p class="muted">暂无异常记录</p>'}</div>
+  <div class="card"><h2>服务日志文件</h2>${r.logs.length ? r.logs.map((l) => `<p class="muted">${E(l.name)} · ${B(l.size)}</p>`).join('') : '<p class="muted">暂无日志文件</p>'}<p class="muted">不显示 SSH 私钥、服务器密码、数据库密码；不提供任意命令执行。</p></div>`
+}
+
+/* ---------- 运营数据 ---------- */
+async function renderStats() {
+  const r = await NA.api('GET', '/api/admin/stats')
+  $('#main').innerHTML = `<div class="card"><h2>运营数据（汇总）</h2>
+    <div class="grid">
+      <div class="kpi"><div class="n">${r.users.total}</div><div class="l">注册用户总数</div></div>
+      <div class="kpi"><div class="n">${r.users.today}</div><div class="l">今日注册</div></div>
+      <div class="kpi"><div class="n">${r.favorites}</div><div class="l">云端收藏总数</div></div>
+      <div class="kpi"><div class="n">${r.playHistory}</div><div class="l">云端播放历史</div></div>
+      <div class="kpi"><div class="n">${r.apiRequestsToday}</div><div class="l">今日 API 请求</div></div>
+    </div>
+  </div>
+  <div class="card"><h2>用户注册趋势（近 14 天）</h2>${r.registerByDay.length ? '<table><thead><tr><th>日期</th><th>注册数</th></tr></thead><tbody>' + r.registerByDay.map((d) => `<tr><td>${E(d.day)}</td><td>${d.count}</td></tr>`).join('') + '</tbody></table>' : '<p class="muted">暂无数据</p>'}</div>
+  <div class="card"><h2>API 请求（近 7 天）</h2>${r.routeStats.length ? '<table><thead><tr><th>路由</th><th>方法</th><th>次数</th></tr></thead><tbody>' + r.routeStats.map((x) => `<tr><td>${E(x.route)}</td><td>${E(x.method)}</td><td>${x.count}</td></tr>`).join('') + '</tbody></table>' : '<p class="muted">暂无数据</p>'}</div>`
+}
+
+/* ---------- 操作日志 ---------- */
+async function renderLogs() {
+  const r = await NA.api('GET', '/api/admin/logs')
+  $('#main').innerHTML = `<div class="card"><h2>运营操作日志</h2>
+    <table><thead><tr><th>时间</th><th>管理员</th><th>操作</th><th>对象</th><th>详情</th><th>IP</th></tr></thead>
+    <tbody>${r.items.map((l) => `<tr><td>${F(l.created_at)}</td><td>${E(l.admin_name)}</td><td>${E(l.action)}</td><td>${E(l.target)}</td><td>${E(JSON.stringify(l.detail))}</td><td>${E(l.ip)}</td></tr>`).join('')}</tbody></table>
+  </div>`
+}
+
+/* ---------- 第二期：数据运营看板（纯 CSS + SVG 折线图） ---------- */
+function svgLineChart(series, opt = {}) {
+  const data = series || []
+  const W = 640, H = 180, P = { l: 34, r: 12, t: 14, b: 24 }
+  const max = Math.max(1, ...data.map((d) => Number(d.count) || 0))
+  const n = data.length
+  const x = (i) => P.l + (n <= 1 ? 0 : (i * (W - P.l - P.r)) / (n - 1))
+  const y = (v) => P.t + (H - P.t - P.b) * (1 - (Number(v) || 0) / max)
+  const pts = data.map((d, i) => x(i).toFixed(1) + ',' + y(d.count).toFixed(1)).join(' ')
+  const area = data.length ? `${x(0).toFixed(1)},${H - P.b} ` + pts + ` ${x(n - 1).toFixed(1)},${H - P.b}` : ''
+  const grid = [0, 0.5, 1].map((f) => { const gy = P.t + (H - P.t - P.b) * (1 - f); return `<line x1="${P.l}" y1="${gy}" x2="${W - P.r}" y2="${gy}" stroke="rgba(140,165,220,.16)" stroke-width="1"/><text x="${P.l - 6}" y="${gy + 4}" text-anchor="end" font-size="10" fill="#8494b5">${Math.round(max * f)}</text>` }).join('')
+  const step = n > 14 ? Math.ceil(n / 7) : 1
+  const labels = data.map((d, i) => (i % step === 0 || i === n - 1) ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#8494b5">${E(d.day)}</text>` : '').join('')
+  const dots = data.map((d, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(d.count).toFixed(1)}" r="2.6" fill="${opt.color || '#38bdf8'}"><title>${E(d.date || d.day)}：${d.count}</title></circle>`).join('')
+  return `<div class="chart-wrap"><svg class="chart-svg" data-testid="chart-${opt.id || ''}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${E(opt.label || '趋势图')}">
+    <defs><linearGradient id="g-${opt.id || 'x'}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${opt.color || '#38bdf8'}" stop-opacity=".35"/><stop offset="1" stop-color="${opt.color || '#38bdf8'}" stop-opacity="0"/></linearGradient></defs>
+    ${grid}<polygon points="${area}" fill="url(#g-${opt.id || 'x'})"/><polyline points="${pts}" fill="none" stroke="${opt.color || '#38bdf8'}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>${dots}${labels}
+  </svg><div class="chart-sum">近 ${n} 天合计 <b>${data.reduce((a, d) => a + (Number(d.count) || 0), 0)}</b> · 峰值 <b>${max}</b></div></div>`
+}
+const EVENT_LABEL = { app_open: '打开 App', user_register: '用户注册', user_login: '用户登录', music_play: '音乐播放', video_play: '影视播放', short_drama_play: '短剧播放', live_play: '直播播放', favorite_add: '添加收藏' }
+async function renderDashboard() {
+  const r = await NA.api('GET', '/api/admin/dashboard')
+  const k = r.kpi
+  const mods = r.modules30 || []
+  const maxMod = Math.max(1, ...mods.map((m) => m.count))
+  state.dash = r
+  $('#main').innerHTML = `<div class="card"><h2>数据运营看板 <span class="muted">（真实事件统计 · ${F(new Date())}）</span></h2>
+    <div class="grid">
+      <div class="kpi"><div class="n" data-testid="kpi-today-register">${k.todayRegister}</div><div class="l">今日注册用户</div></div>
+      <div class="kpi"><div class="n" data-testid="kpi-today-active">${k.todayActive}</div><div class="l">今日活跃用户（登录用户 + 匿名设备去重）</div></div>
+      <div class="kpi"><div class="n" data-testid="kpi-today-play">${k.todayPlay}</div><div class="l">今日播放量</div></div>
+      <div class="kpi"><div class="n" data-testid="kpi-total-register">${k.totalRegister}</div><div class="l">累计注册用户</div></div>
+    </div>
+    <p class="muted">数据来源：客户端上报事件（app_open / user_register / user_login / music_play / video_play / short_drama_play / live_play / favorite_add）+ 注册/登录/收藏服务端记录；同一事件按去重键只计一次；不含密码、令牌等敏感信息。</p>
+  </div>
+  <div class="card"><h2>近 7 天趋势</h2>
+    <div class="chart-grid">
+      <div><h3 class="chart-h">注册趋势（7 天）</h3>${svgLineChart(r.register7, { id: 'reg7', color: '#38bdf8', label: '近 7 天注册趋势' })}</div>
+      <div><h3 class="chart-h">活跃趋势（7 天）</h3>${svgLineChart(r.active7, { id: 'active7', color: '#a78bfa', label: '近 7 天活跃趋势' })}</div>
+      <div><h3 class="chart-h">播放趋势（7 天）</h3>${svgLineChart(r.play7, { id: 'play7', color: '#34d399', label: '近 7 天播放趋势' })}</div>
+    </div>
+  </div>
+  <div class="card"><h2>近 30 天趋势</h2>
+    <div class="chart-grid">
+      <div><h3 class="chart-h">注册趋势（30 天）</h3>${svgLineChart(r.register30, { id: 'reg30', color: '#38bdf8', label: '近 30 天注册趋势' })}</div>
+      <div><h3 class="chart-h">活跃趋势（30 天）</h3>${svgLineChart(r.active30, { id: 'active30', color: '#a78bfa', label: '近 30 天活跃趋势' })}</div>
+      <div><h3 class="chart-h">播放趋势（30 天）</h3>${svgLineChart(r.play30, { id: 'play30', color: '#34d399', label: '近 30 天播放趋势' })}</div>
+    </div>
+  </div>
+  <div class="card"><h2>模块使用统计（近 30 天）</h2>
+    ${mods.length ? `<table class="tbl-compact" data-testid="module-stats"><thead><tr><th>事件</th><th>模块</th><th>次数</th><th style="width:40%">占比</th></tr></thead><tbody>${mods.map((m) => `<tr><td>${E(EVENT_LABEL[m.event_type] || m.event_type)}</td><td>${E(m.module || '-')}</td><td>${m.count}</td><td><div class="bar"><span style="width:${Math.max(2, Math.round(m.count / maxMod * 100))}%"></span></div></td></tr>`).join('')}</tbody></table>` : '<p class="muted">暂无事件数据（App 端上报事件后自动统计）</p>'}
+  </div>
+  <div class="card"><h2>最近事件（最近 30 条）</h2><div id="dashEvents"><p class="muted">加载中…</p></div></div>`
+  try {
+    const ev = await NA.api('GET', '/api/admin/events?limit=30')
+    const el = $('#dashEvents'); if (el) el.innerHTML = ev.items.length ? `<table class="tbl-compact"><thead><tr><th>时间</th><th>事件</th><th>模块</th><th>用户</th><th>设备</th><th>属性</th></tr></thead><tbody>${ev.items.map((e) => `<tr><td>${F(e.created_at)}</td><td>${E(EVENT_LABEL[e.event_type] || e.event_type)}</td><td>${E(e.module || '-')}</td><td>${e.user_id ? E(e.user_name || ('#' + e.user_id)) : '匿名'}</td><td>${E(e.device_type || '-')}</td><td>${E(JSON.stringify(e.props || {}))}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">暂无事件记录</p>'
+  } catch { const el = $('#dashEvents'); if (el) el.innerHTML = '<p class="muted">事件列表加载失败</p>' }
+}
+
+/* ---------- 第二期：首页推荐位管理 ---------- */
+const REC_TARGET_LABEL = { '': '未设置', route: '站内页面', drama: '影视', shortplay: '短剧', music: '音乐', tv: '电视频道', live: '直播' }
+const REC_SLOTS = { banner: '首页轮播', hot: '热门榜单' }
+function recTargetText(x) {
+  if (x.target_type === 'route') return '页面 ' + x.target_url
+  return (REC_TARGET_LABEL[x.target_type] || x.target_type) + ' · ' + (x.target_id || x.target_url || '')
+}
+async function renderRecommendations() {
+  const r = await NA.api('GET', '/api/admin/recommendations')
+  const ed = window.__editRec || null
+  const items = r.items || []
+  const slotNow = ed ? ed.slot : (window.__recSlot || 'banner')
+  const rowsFor = (slot) => items.filter((x) => x.slot === slot)
+  const rowHtml = (x) => {
+    const now = Date.now(); const st = new Date(x.start_at).getTime(); const et = x.end_at ? new Date(x.end_at).getTime() : null
+    const live = x.enabled && (!x.start_at || st <= now) && (!et || et > now)
+    return `<tr data-rid="${x.id}"><td>${x.id}</td><td><b>${E(x.title)}</b>${x.subtitle ? '<div class="muted">' + E(x.subtitle) + '</div>' : ''}${x.category ? '<div class="muted">分类：' + E(x.category) + '</div>' : ''}</td><td>${E(recTargetText(x))}</td><td>${x.sort_order}</td><td>${x.enabled ? '<span class="tag ok">已发布</span>' : '<span class="tag">已下线</span>'}${live ? '' : '<div class="muted">' + (x.enabled ? '不在上下线时间' : '') + '</div>'}</td><td>${x.start_at ? F(x.start_at) : '立即'}<br><span class="muted">${x.end_at ? F(x.end_at) : '长期'}</span></td>
+      <td><button class="btn light rec-up" data-id="${x.id}" data-slot="${x.slot}" title="上移">↑</button><button class="btn light rec-down" data-id="${x.id}" data-slot="${x.slot}" title="下移">↓</button><button class="btn light rec-edit" data-id="${x.id}">编辑</button>${x.enabled ? `<button class="btn light rec-unpub" data-id="${x.id}">下线</button>` : `<button class="btn light rec-pub" data-id="${x.id}">发布</button>`}<button class="btn danger rec-del" data-id="${x.id}">删除</button></td></tr>`
+  }
+  $('#main').innerHTML = `<div class="card"><h2>首页推荐位管理 <span class="muted">（第二期 · App 推荐接口 /api/v1/recommendations）</span></h2>
+    <div class="form-row">
+      <label>推荐位<select id="recSlot"><option value="banner" ${slotNow === 'banner' ? 'selected' : ''}>首页轮播（banner）</option><option value="hot" ${slotNow === 'hot' ? 'selected' : ''}>热门榜单（hot）</option></select></label>
+      <label>标题（必填，≤60 字）<input id="recTitle" type="text" maxlength="60" value="${E(ed ? ed.title : '')}" /></label>
+      <label>副标题<input id="recSub" type="text" maxlength="120" value="${E(ed ? ed.subtitle : '')}" /></label>
+    </div>
+    <div class="form-row">
+      <label>封面地址（/ 站内路径 或 https://）<input id="recCover" type="text" value="${E(ed ? ed.cover : '')}" /></label>
+      <label>跳转目标类型<select id="recType">${Object.keys(REC_TARGET_LABEL).map((k) => `<option value="${k}" ${ed && ed.target_type === k ? 'selected' : ''}>${REC_TARGET_LABEL[k]}</option>`).join('')}</select></label>
+      <label>目标 ID（影视/短剧/音乐/直播/电视频道）<input id="recTid" type="text" value="${E(ed ? ed.target_id : '')}" /></label>
+      <label>站内路由或 HTTPS 地址<input id="recUrl" type="text" placeholder="route 时如 /media/music" value="${E(ed ? ed.target_url : '')}" /></label>
+    </div>
+    <div class="form-row">
+      <label>分类（可选，用于分类推荐/热门榜单分组）<input id="recCat" type="text" maxlength="30" value="${E(ed ? ed.category : '')}" /></label>
+      <label>排序（数字越小越靠前）<input id="recSort" type="text" value="${ed ? ed.sort_order : 0}" /></label>
+      <label>上线时间（可空=立即）<input id="recStart" type="datetime-local" value="${ed ? E(toLocalInput(ed.start_at)) : ''}" /></label>
+      <label>下线时间（可空=长期）<input id="recEnd" type="datetime-local" value="${ed ? E(toLocalInput(ed.end_at)) : ''}" /></label>
+    </div>
+    <p><button class="btn" id="recSave" data-testid="rec-save">${ed ? '保存修改' : '新增推荐'}</button> ${ed ? '<button class="btn light" id="recCancel">取消编辑</button>' : ''}</p>
+    <p class="muted">目标校验：站内页面只允许真实存在的 App 路由；内容类目标 ID 仅允许字母数字及 _ . : -；无有效目标的推荐不允许保存/发布。App 只获取「已发布 + 在上下线时间内」的推荐，按排序值升序展示；没有推荐时首页显示「暂无推荐内容」。</p>
+    <h3 class="chart-h">首页轮播（banner）</h3>
+    <table class="tbl-compact" data-testid="rec-table-banner"><thead><tr><th>ID</th><th>内容</th><th>跳转目标</th><th>排序</th><th>状态</th><th>上下线时间</th><th>操作</th></tr></thead><tbody>${rowsFor('banner').map(rowHtml).join('') || '<tr><td colspan="7" class="muted">暂无轮播推荐</td></tr>'}</tbody></table>
+    <h3 class="chart-h" style="margin-top:18px">热门榜单（hot）</h3>
+    <table class="tbl-compact" data-testid="rec-table-hot"><thead><tr><th>ID</th><th>内容</th><th>跳转目标</th><th>排名值</th><th>状态</th><th>上下线时间</th><th>操作</th></tr></thead><tbody>${rowsFor('hot').map(rowHtml).join('') || '<tr><td colspan="7" class="muted">暂无热门榜单推荐</td></tr>'}</tbody></table>
+  </div>`
+  const readForm = () => ({ slot: $('#recSlot').value, title: $('#recTitle').value.trim(), subtitle: $('#recSub').value.trim(), cover: $('#recCover').value.trim(), targetType: $('#recType').value, targetId: $('#recTid').value.trim(), targetUrl: $('#recUrl').value.trim(), category: $('#recCat').value.trim(), sortOrder: Number($('#recSort').value) || 0, startAt: $('#recStart').value ? new Date($('#recStart').value).toISOString() : null, endAt: $('#recEnd').value ? new Date($('#recEnd').value).toISOString() : null })
+  $('#recSave').onclick = async () => {
+    try {
+      if (ed) { await NA.api('PATCH', '/api/admin/recommendations/' + ed.id, readForm()); window.__editRec = null; flash('推荐已保存') }
+      else { await NA.api('POST', '/api/admin/recommendations', readForm()); flash('推荐已新增') }
+      renderRecommendations()
+    } catch (e) { flash(E(e.message), false) }
+  }
+  if ($('#recCancel')) $('#recCancel').onclick = () => { window.__editRec = null; renderRecommendations() }
+  document.querySelectorAll('.rec-edit').forEach((b) => { b.onclick = () => { window.__editRec = items.find((x) => String(x.id) === String(b.dataset.id)); renderRecommendations() } })
+  document.querySelectorAll('.rec-pub').forEach((b) => { b.onclick = async () => { try { await NA.api('POST', '/api/admin/recommendations/' + b.dataset.id + '/publish', {}); flash('已发布'); renderRecommendations() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.rec-unpub').forEach((b) => { b.onclick = async () => { try { await NA.api('POST', '/api/admin/recommendations/' + b.dataset.id + '/unpublish', {}); flash('已下线'); renderRecommendations() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.rec-del').forEach((b) => { b.onclick = async () => { if (!confirm('确认删除该推荐？删除后不可恢复。')) return; try { await NA.api('DELETE', '/api/admin/recommendations/' + b.dataset.id); flash('已删除'); renderRecommendations() } catch (e) { flash(E(e.message), false) } } })
+  const move = async (id, slot, dir) => {
+    const list = rowsFor(slot); const i = list.findIndex((x) => String(x.id) === String(id)); const j = i + dir; if (i < 0 || j < 0 || j >= list.length) return
+    const ids = list.map((x) => x.id); const t = ids[i]; ids[i] = ids[j]; ids[j] = t
+    try { await NA.api('POST', '/api/admin/recommendations/reorder', { slot, ids }); renderRecommendations() } catch (e) { flash(E(e.message), false) }
+  }
+  document.querySelectorAll('.rec-up').forEach((b) => { b.onclick = () => move(b.dataset.id, b.dataset.slot, -1) })
+  document.querySelectorAll('.rec-down').forEach((b) => { b.onclick = () => move(b.dataset.id, b.dataset.slot, 1) })
+}
+
+init()
+</script>
+</body>
+</html>

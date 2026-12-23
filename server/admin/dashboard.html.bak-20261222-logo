@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>念孤工具箱 · 运营管理后台</title>
+<link rel="stylesheet" href="/admin.css?v=20261222-bw" />
+</head>
+<body>
+<div class="top">
+  <div class="brand">
+    <div class="logo">念</div>
+    <div>
+      <h1>念孤工具箱 · 运营管理后台</h1>
+      <div class="brand-sub">云端服务运营控制台</div>
+    </div>
+  </div>
+  <div class="who"><span class="who-name" id="whoName">…</span><a href="#" id="logout">退出登录</a></div>
+</div>
+<div class="layout">
+  <nav class="side" id="nav">
+    <button data-sec="overview" class="on"><span class="ic">◈</span>运营总览</button>
+    <button data-sec="users"><span class="ic">👥</span>用户管理</button>
+    <button data-sec="announcements"><span class="ic">📣</span>公告管理</button>
+    <button data-sec="maintenance"><span class="ic">🛠</span>维护状态</button>
+    <button data-sec="versions"><span class="ic">⬆</span>版本管理</button>
+    <button data-sec="feedback"><span class="ic">💬</span>反馈管理</button>
+    <button data-sec="sources"><span class="ic">🗄</span>数据源管理</button>
+    <button data-sec="server"><span class="ic">🖥</span>服务器管理</button>
+    <button data-sec="stats"><span class="ic">📊</span>运营数据</button>
+    <button data-sec="logs"><span class="ic">📜</span>操作日志</button>
+  </nav>
+  <main class="main" id="main">
+    <div class="card"><p class="muted">加载中…</p></div>
+  </main>
+</div>
+<script src="/api.js"></script>
+<script>
+const $ = (s) => document.querySelector(s)
+const E = NA.esc, F = NA.fmt, B = NA.bytes
+let ME = null
+let state = { sec: 'overview' }
+
+async function init() {
+  try { const r = await NA.api('GET', '/api/admin/me'); ME = r.admin; $('#whoName').textContent = (ME.displayName || ME.username) + '（' + (ME.role || 'admin') + '）' }
+  catch { return }
+  document.querySelectorAll('#nav button').forEach((b) => { b.onclick = () => show(b.dataset.sec) })
+  $('#logout').onclick = async (ev) => { ev.preventDefault(); try { await NA.api('POST', '/api/admin/logout') } catch {} NA.setToken(''); location.href = '/login.html' }
+  show('overview')
+}
+
+function show(sec) {
+  state.sec = sec
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.sec === sec))
+  $('#main').innerHTML = '<div class="card"><p class="muted">加载中…</p></div>'
+  const fn = ({ overview: renderOverview, users: renderUsers, announcements: renderAnnouncements, maintenance: renderMaintenance, versions: renderVersions, feedback: renderFeedback, sources: renderSources, server: renderServer, stats: renderStats, logs: renderLogs })[sec]
+  fn().catch((e) => { $('#main').innerHTML = '<div class="msg err">' + E(e.message) + '</div>' })
+}
+
+function flash(html, ok = true) { const d = document.createElement('div'); d.className = 'msg ' + (ok ? 'ok' : 'err'); d.innerHTML = html; $('#main').prepend(d); setTimeout(() => d.remove(), 4000) }
+
+/* ---------- 临时密码弹窗（手机上顶部提示看不见，改居中弹窗，不自动消失） ---------- */
+function showTempPasswordModal(username, tempPassword, sessionsRevoked) {
+  const old = document.getElementById('pwdModal'); if (old) old.remove()
+  const mask = document.createElement('div')
+  mask.id = 'pwdModal'
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(4,8,20,.78);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box'
+  mask.innerHTML = `
+  <div role="dialog" aria-modal="true" aria-label="临时密码" style="width:100%;max-width:420px;background:linear-gradient(180deg,var(--card2,#1a2440),var(--card,#151d33));border:1px solid var(--line2,rgba(140,165,220,.28));border-radius:18px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:var(--ink,#eef2fb);text-align:center;box-sizing:border-box">
+    <div style="font-size:34px;line-height:1;margin-bottom:10px">🔑</div>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:800">密码已重置</h2>
+    <p style="margin:0 0 18px;color:var(--ink2,#b9c4dd);font-size:14.5px;line-height:1.6">用户「<b>${E(username)}</b>」的临时密码如下<br/>仅本次显示，请立即复制并安全告知用户</p>
+    <div id="pwdModalText" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:26px;font-weight:800;letter-spacing:1.5px;word-break:break-all;background:rgba(255,255,255,.06);border:1px dashed var(--line2,rgba(140,165,220,.4));border-radius:14px;padding:18px 12px;margin-bottom:8px;user-select:all;-webkit-user-select:all">${E(tempPassword)}</div>
+    <p style="margin:0 0 20px;color:var(--ink3,#8494b5);font-size:13px">已撤销 ${Number(sessionsRevoked) || 0} 个登录会话，用户需用临时密码重新登录</p>
+    <button class="btn" id="pwdModalCopy" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">📋 复制密码</button>
+    <button class="btn light" id="pwdModalClose" style="width:100%;padding:14px;font-size:16px">我已保存，关闭</button>
+  </div>`
+  document.body.appendChild(mask)
+  const copyBtn = mask.querySelector('#pwdModalCopy')
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(tempPassword)
+      copyBtn.textContent = '✅ 已复制'
+    } catch {
+      const el = mask.querySelector('#pwdModalText')
+      const range = document.createRange(); range.selectNodeContents(el)
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range)
+      try { document.execCommand('copy'); copyBtn.textContent = '✅ 已复制' }
+      catch { copyBtn.textContent = '已选中，请长按复制' }
+    }
+    setTimeout(() => { copyBtn.textContent = '📋 复制密码' }, 2500)
+  }
+  mask.querySelector('#pwdModalClose').onclick = () => mask.remove()
+  /* 点遮罩不关闭，防误触丢密码；只能点关闭按钮 */
+}
+
+/* ---------- 改邮箱弹窗 ---------- */
+function showChangeEmailModal(id, username, currentEmail) {
+  const old = document.getElementById('emailModal'); if (old) old.remove()
+  const mask = document.createElement('div')
+  mask.id = 'emailModal'
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(4,8,20,.78);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box'
+  mask.innerHTML = `
+  <div role="dialog" aria-modal="true" aria-label="改邮箱" style="width:100%;max-width:420px;background:linear-gradient(180deg,var(--card2,#1a2440),var(--card,#151d33));border:1px solid var(--line2,rgba(140,165,220,.28));border-radius:18px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:var(--ink,#eef2fb);box-sizing:border-box">
+    <div style="font-size:34px;line-height:1;margin-bottom:10px;text-align:center">✉️</div>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:800;text-align:center">改邮箱</h2>
+    <p style="margin:0 0 18px;color:var(--ink2,#b9c4dd);font-size:14.5px;line-height:1.6;text-align:center">用户「<b>${E(username)}</b>」<br/>改后邮箱验证状态会重置为未验证</p>
+    <label style="display:block;font-size:13.5px;color:var(--ink2,#b9c4dd);margin-bottom:6px">新邮箱</label>
+    <input id="emailModalInput" type="email" value="${E(currentEmail)}" autocomplete="off" style="width:100%;box-sizing:border-box;padding:13px 14px;font-size:16px;border-radius:12px;border:1px solid var(--line2,rgba(140,165,220,.4));background:rgba(255,255,255,.06);color:var(--ink,#eef2fb);margin-bottom:8px" />
+    <p id="emailModalErr" style="display:none;margin:0 0 12px;color:#ff8a8a;font-size:13.5px;line-height:1.5"></p>
+    <button class="btn" id="emailModalSave" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">保存新邮箱</button>
+    <button class="btn light" id="emailModalCancel" style="width:100%;padding:14px;font-size:16px">取消</button>
+  </div>`
+  document.body.appendChild(mask)
+  const input = mask.querySelector('#emailModalInput')
+  const err = mask.querySelector('#emailModalErr')
+  const save = mask.querySelector('#emailModalSave')
+  input.focus(); input.select()
+  mask.querySelector('#emailModalCancel').onclick = () => mask.remove()
+  save.onclick = async () => {
+    const email = input.value.trim()
+    err.style.display = 'none'
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { err.textContent = '邮箱格式不正确，请检查'; err.style.display = 'block'; input.focus(); return }
+    save.disabled = true; save.textContent = '保存中…'
+    try {
+      await NA.api('PATCH', '/api/admin/users/' + id + '/email', { email })
+      mask.remove()
+      flash('用户「' + E(username) + '」邮箱已改为 ' + E(email))
+      renderUsers()
+    } catch (e) {
+      err.textContent = e.message || '保存失败'; err.style.display = 'block'
+      save.disabled = false; save.textContent = '保存新邮箱'
+    }
+  }
+  input.onkeydown = (ev) => { if (ev.key === 'Enter') save.click() }
+}
+
+
+/* ---------- 改用户名弹窗 ---------- */
+function showChangeUsernameModal(id, currentUsername) {
+  const old = document.getElementById('usernameModal'); if (old) old.remove()
+  const mask = document.createElement('div')
+  mask.id = 'usernameModal'
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(4,8,20,.78);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box'
+  mask.innerHTML = `
+  <div role="dialog" aria-modal="true" aria-label="改用户名" style="width:100%;max-width:420px;background:linear-gradient(180deg,var(--card2,#1a2440),var(--card,#151d33));border:1px solid var(--line2,rgba(140,165,220,.28));border-radius:18px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:var(--ink,#eef2fb);box-sizing:border-box">
+    <div style="font-size:34px;line-height:1;margin-bottom:10px;text-align:center">✏️</div>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:800;text-align:center">改用户名</h2>
+    <p style="margin:0 0 18px;color:var(--ink2,#b9c4dd);font-size:14.5px;line-height:1.6;text-align:center">当前用户名「<b>${E(currentUsername)}</b>」<br/>3–20 位，中文、字母、数字、_.-</p>
+    <label style="display:block;font-size:13.5px;color:var(--ink2,#b9c4dd);margin-bottom:6px">新用户名</label>
+    <input id="usernameModalInput" type="text" value="${E(currentUsername)}" autocomplete="off" style="width:100%;box-sizing:border-box;padding:13px 14px;font-size:16px;border-radius:12px;border:1px solid var(--line2,rgba(140,165,220,.4));background:rgba(255,255,255,.06);color:var(--ink,#eef2fb);margin-bottom:8px" />
+    <p id="usernameModalErr" style="display:none;margin:0 0 12px;color:#ff8a8a;font-size:13.5px;line-height:1.5"></p>
+    <button class="btn" id="usernameModalSave" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">保存新用户名</button>
+    <button class="btn light" id="usernameModalCancel" style="width:100%;padding:14px;font-size:16px">取消</button>
+  </div>`
+  document.body.appendChild(mask)
+  const input = mask.querySelector('#usernameModalInput')
+  const err = mask.querySelector('#usernameModalErr')
+  const save = mask.querySelector('#usernameModalSave')
+  input.focus(); input.select()
+  mask.querySelector('#usernameModalCancel').onclick = () => mask.remove()
+  save.onclick = async () => {
+    const username = input.value.trim()
+    err.style.display = 'none'
+    if (!/^[\u4e00-\u9fa5A-Za-z0-9_.-]{3,20}$/.test(username)) { err.textContent = '用户名需 3–20 位，仅支持中文、字母、数字、_.-'; err.style.display = 'block'; input.focus(); return }
+    save.disabled = true; save.textContent = '保存中…'
+    try {
+      await NA.api('PATCH', '/api/admin/users/' + id + '/username', { username })
+      mask.remove(); flash('用户名已改为 ' + E(username)); renderUsers()
+    } catch (e) {
+      err.textContent = e.message || '保存失败'; err.style.display = 'block'
+      save.disabled = false; save.textContent = '保存新用户名'
+    }
+  }
+  input.onkeydown = (ev) => { if (ev.key === 'Enter') save.click() }
+}
+
+/* ---------- 删除用户弹窗（软删可恢复 / 硬删不可恢复） ---------- */
+function showDeleteUserModal(id, username) {
+  const old = document.getElementById('deleteUserModal'); if (old) old.remove()
+  const mask = document.createElement('div')
+  mask.id = 'deleteUserModal'
+  mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(4,8,20,.78);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box'
+  mask.innerHTML = `
+  <div role="dialog" aria-modal="true" aria-label="删除用户" style="width:100%;max-width:440px;background:linear-gradient(180deg,var(--card2,#1a2440),var(--card,#151d33));border:1px solid var(--line2,rgba(140,165,220,.28));border-radius:18px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:var(--ink,#eef2fb);box-sizing:border-box">
+    <div style="font-size:34px;line-height:1;margin-bottom:10px;text-align:center">🗑️</div>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:800;text-align:center">删除用户「${E(username)}」</h2>
+    <p style="margin:0 0 14px;color:var(--ink2,#b9c4dd);font-size:14.5px;line-height:1.7"><b>软删除（推荐）</b>：用户不能登录、列表隐藏，数据保留，可在「已删除」筛选中恢复。<br/><b style="color:#ff8a8a">硬删除</b>：账号和关联数据彻底删除，不可恢复。</p>
+    <button class="btn" id="delSoft" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">软删除（可恢复）</button>
+    <label style="display:block;font-size:13.5px;color:var(--ink2,#b9c4dd);margin-bottom:6px">硬删除需输入完整用户名确认</label>
+    <input id="delConfirmInput" type="text" placeholder="输入 ${E(username)}" autocomplete="off" style="width:100%;box-sizing:border-box;padding:13px 14px;font-size:16px;border-radius:12px;border:1px solid rgba(255,120,120,.45);background:rgba(255,255,255,.06);color:var(--ink,#eef2fb);margin-bottom:8px" />
+    <p id="delErr" style="display:none;margin:0 0 12px;color:#ff8a8a;font-size:13.5px;line-height:1.5"></p>
+    <button class="btn danger" id="delHard" style="width:100%;padding:14px;font-size:16px;margin-bottom:12px">硬删除（不可恢复）</button>
+    <button class="btn light" id="delCancel" style="width:100%;padding:14px;font-size:16px">取消</button>
+  </div>`
+  document.body.appendChild(mask)
+  const err = mask.querySelector('#delErr')
+  const showErr = (m) => { err.textContent = m; err.style.display = 'block' }
+  mask.querySelector('#delCancel').onclick = () => mask.remove()
+  mask.querySelector('#delSoft').onclick = async () => {
+    try { await NA.api('DELETE', '/api/admin/users/' + id, {}); mask.remove(); flash('用户「' + E(username) + '」已软删除，可在已删除筛选中恢复'); renderUsers() }
+    catch (e) { showErr(e.message || '删除失败') }
+  }
+  mask.querySelector('#delHard').onclick = async () => {
+    const confirmUsername = mask.querySelector('#delConfirmInput').value.trim()
+    if (confirmUsername !== username) { showErr('请输入完整用户名「' + username + '」确认硬删除'); return }
+    if (!confirm('最后确认：彻底删除用户「' + username + '」及全部关联数据？不可恢复！')) return
+    try { await NA.api('DELETE', '/api/admin/users/' + id + '?hard=1', { confirmUsername }); mask.remove(); flash('用户「' + E(username) + '」已彻底删除'); renderUsers() }
+    catch (e) { showErr(e.message || '删除失败') }
+  }
+}
+
+/* ---------- 总览 ---------- */
+async function renderOverview() {
+  const r = await NA.api('GET', '/api/admin/overview')
+  const m = r.operation || {}
+  $('#main').innerHTML = `
+  <div class="card"><h2>运营总览</h2>
+    <div class="grid">
+      <div class="kpi"><div class="n" id="ovUsers">${r.stats.users}</div><div class="l">注册用户</div></div>
+      <div class="kpi"><div class="n">${r.stats.activeSessions}</div><div class="l">活跃会话</div></div>
+      <div class="kpi"><div class="n">${r.stats.announcements}</div><div class="l">已发布公告</div></div>
+      <div class="kpi"><div class="n">${E(m.status || 'normal')}</div><div class="l">当前运营状态</div></div>
+      <div class="kpi"><div class="n">${r.stats.openFeedback ?? 0}</div><div class="l">待处理反馈</div></div>
+      <div class="kpi"><div class="n">${E(r.stats.latestVersion || '—')}</div><div class="l">最新发布版本</div></div>
+    </div>
+  </div>
+  <div class="card"><h2>服务状态</h2>
+    <table><tbody>
+      <tr><th>服务器</th><td><span class="tag ok">${E(r.server.status)}</span> 运行 ${r.server.uptime} 秒 · Node ${E(r.server.node)} · ${E(r.server.platform)}</td></tr>
+      <tr><th>后端 API</th><td><span class="tag ok">${E(r.api.status)}</span></td></tr>
+      <tr><th>数据库连接</th><td><span class="tag ${r.database.status === 'ok' ? 'ok' : 'err'}">${E(r.database.status)}</span></td></tr>
+      <tr><th>内存</th><td>${B(r.server.memoryUsed)} 进程占用 · 配额已用 ${B(r.server.memoryQuotaUsed)} / ${B(r.server.memoryTotal)}（${r.server.memoryPercent}%）</td></tr>
+    </tbody></table>
+  </div>
+  <div class="card"><h2>当前运营状态</h2>
+    <p>状态：<b>${E(m.status || 'normal')}</b> · 范围：${E(m.scope || 'full')} ${m.title ? '· ' + E(m.title) : ''}</p>
+    <p class="muted">${E(m.reason || '')} ${m.expected_end_at ? '预计恢复：' + E(m.expected_end_at) : ''}</p>
+  </div>`
+}
+
+/* ---------- 用户管理（第二十轮一期升级） ---------- */
+let userFilter = { q: '', userId: '', nickname: '', email: '', status: '', deleted: '', createdFrom: '', createdTo: '', page: 1, limit: 20 }
+function userQS(f) {
+  const p = new URLSearchParams(); for (const k of ['q','userId','nickname','email','status','deleted','createdFrom','createdTo','page','limit']) if (f[k] !== '' && f[k] != null) p.set(k, f[k])
+  return p.toString()
+}
+async function renderUsers() {
+  const r = await NA.api('GET', '/api/admin/users?' + userQS(userFilter))
+  const f = userFilter
+  $('#main').innerHTML = `
+  <div class="card"><h2>用户管理</h2>
+    <div class="form-row">
+      <label>用户 ID<input id="fUid" type="text" placeholder="精确 ID" value="${E(f.userId)}" style="max-width:120px" /></label>
+      <label>昵称<input id="fNick" type="text" placeholder="按昵称搜索" value="${E(f.nickname)}" /></label>
+      <label>邮箱<input id="fEmail" type="text" placeholder="按邮箱搜索" value="${E(f.email)}" /></label>
+      <label>关键字<input id="fQ" type="text" placeholder="用户名 / 邮箱 / 昵称" value="${E(f.q)}" /></label>
+    </div>
+    <div class="form-row">
+      <label>账号状态<select id="fStatus"><option value="">全部</option><option value="active">正常</option><option value="disabled">已禁用</option></select></label>
+      <label>删除状态<select id="fDeleted"><option value="">未删除</option><option value="deleted">已删除</option><option value="all">全部（含已删除）</option></select></label>
+      <label>注册时间 从<input id="fFrom" type="date" value="${E(f.createdFrom)}" /></label>
+      <label>注册时间 到<input id="fTo" type="date" value="${E(f.createdTo)}" /></label>
+      <label style="flex:0 0 auto;justify-content:flex-end"><span>&nbsp;</span><span class="row" style="margin:0;gap:8px"><button class="btn" id="uSearch">搜索</button><button class="btn light" id="uReset">重置</button><button class="btn light" id="uExport">导出 CSV</button></span></label>
+    </div>
+    <p class="muted">共 ${r.total} 个用户 · 第 ${r.page} / ${r.pages} 页</p>
+    <table class="tbl-compact"><thead><tr><th>ID</th><th>昵称</th><th>用户名</th><th>邮箱</th><th>状态</th><th>注册时间</th><th>最近登录</th><th>登录次数</th><th>会话</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((u) => `<tr data-uid="${u.id}">
+      <td>${u.id}</td><td>${E(u.nickname || '')}</td><td>${E(u.username)}</td><td>${E(u.email)}</td>
+      <td>${u.deleted_at ? '<span class="tag err">已删除</span>' : `<span class="tag ${u.status === 'active' ? 'ok' : 'err'}">${u.status === 'active' ? '正常' : '已禁用'}</span>`}${u.status === 'disabled' && u.status_reason ? ' <span class="muted">' + E(u.status_reason) + '</span>' : ''}</td>
+      <td>${F(u.created_at)}</td><td>${F(u.last_login_at)}</td><td>${u.login_count ?? 0}</td><td>${u.active_sessions}</td>
+      <td><button class="btn light btn-view" data-id="${u.id}">详情</button>
+      ${u.status === 'active' ? `<button class="btn danger btn-dis" data-id="${u.id}">禁用</button>` : `<button class="btn light btn-res" data-id="${u.id}">解封</button>`}
+      <button class="btn light btn-rst" data-id="${u.id}" data-name="${E(u.username)}">重置密码</button>
+      <button class="btn light btn-email" data-id="${u.id}" data-name="${E(u.username)}" data-email="${E(u.email)}">改邮箱</button>
+      <button class="btn light btn-username" data-id="${u.id}" data-name="${E(u.username)}">改用户名</button>
+      ${u.deleted_at ? `<button class="btn light btn-restore-del" data-id="${u.id}" data-name="${E(u.username)}">恢复</button><button class="btn danger btn-del" data-id="${u.id}" data-name="${E(u.username)}">彻底删除</button>` : `<button class="btn danger btn-del" data-id="${u.id}" data-name="${E(u.username)}">删除</button>`}</td>
+    </tr>`).join('') || '<tr><td colspan="10" class="muted">没有匹配的用户</td></tr>'}</tbody></table>
+    <div class="row" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn light" id="uPrev" ${r.page <= 1 ? 'disabled' : ''}>上一页</button>
+      <span class="muted">${r.page} / ${r.pages}</span>
+      <button class="btn light" id="uNext" ${r.page >= r.pages ? 'disabled' : ''}>下一页</button>
+    </div>
+  </div>
+  <div id="userDetail"></div>`
+  $('#fStatus').value = f.status || ''
+  $('#fDeleted').value = f.deleted || ''
+  const readFilter = () => { Object.assign(userFilter, { userId: $('#fUid').value.trim(), nickname: $('#fNick').value.trim(), email: $('#fEmail').value.trim(), q: $('#fQ').value.trim(), status: $('#fStatus').value, deleted: $('#fDeleted').value, createdFrom: $('#fFrom').value, createdTo: $('#fTo').value }) }
+  const go = (page) => { readFilter(); userFilter.page = page; renderUsers().catch((e) => flash(E(e.message), false)) }
+  $('#uSearch').onclick = () => go(1)
+  $('#uReset').onclick = () => { userFilter = { q: '', userId: '', nickname: '', email: '', status: '', deleted: '', createdFrom: '', createdTo: '', page: 1, limit: 20 }; renderUsers() }
+  $('#uPrev').onclick = () => go(Math.max(1, f.page - 1))
+  $('#uNext').onclick = () => go(f.page + 1)
+  $('#uExport').onclick = async () => { readFilter(); const qs = userQS({ ...userFilter, page: '', limit: '' }); try { await NA.download('/api/admin/users/export.csv?' + qs); flash('已按当前筛选条件导出 ' + r.total + ' 条用户（已记录审计日志）') } catch (e) { flash(E(e.message), false) } }
+  document.querySelectorAll('.btn-view').forEach((b) => { b.onclick = () => showUserDetail(b.dataset.id) })
+  document.querySelectorAll('.btn-dis').forEach((b) => { b.onclick = async () => { if (!confirm('确认禁用该用户？其登录会话会被立即撤销。')) return; try { await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/disable', { reason: prompt('禁用原因（可选）') || '' }); flash('已禁用该用户并撤销其会话'); renderUsers() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.btn-res').forEach((b) => { b.onclick = async () => { try { await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/restore', { reason: '管理员解封' }); flash('已解封该用户'); renderUsers() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.btn-rst').forEach((b) => { b.onclick = async () => {
+    if (!confirm('确认重置用户「' + b.dataset.name + '」的密码？\n• 将生成一次性临时密码（只显示一次）\n• 该用户所有已登录设备会被强制下线\n• 管理员无法查看用户原密码')) return
+    if (!confirm('再次确认：立即重置密码并撤销全部会话？')) return
+    try { const res = await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/reset-password', { confirm: true }); showTempPasswordModal(b.dataset.name, res.temporaryPassword, res.sessionsRevoked); showUserDetail(b.dataset.id) } catch (e) { flash(E(e.message), false) }
+  } })
+  document.querySelectorAll('.btn-email').forEach((b) => { b.onclick = () => showChangeEmailModal(b.dataset.id, b.dataset.name, b.dataset.email) })
+  document.querySelectorAll('.btn-username').forEach((b) => { b.onclick = () => showChangeUsernameModal(b.dataset.id, b.dataset.name) })
+  document.querySelectorAll('.btn-del').forEach((b) => { b.onclick = () => showDeleteUserModal(b.dataset.id, b.dataset.name) })
+  document.querySelectorAll('.btn-restore-del').forEach((b) => { b.onclick = async () => { if (!confirm('确认恢复已删除用户「' + b.dataset.name + '」？恢复后可正常登录。')) return; try { await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/restore-deleted', {}); flash('用户「' + E(b.dataset.name) + '」已恢复'); renderUsers() } catch (e) { flash(E(e.message), false) } } })
+}
+async function showUserDetail(id) {
+  const r = await NA.api('GET', '/api/admin/users/' + id)
+  const u = r.user; const p = r.profile || {}
+  $('#userDetail').innerHTML = `<div class="card"><h2>用户详情 #${u.id}</h2>
+    <p>${E(u.username)} · ${E(u.email)} · ${u.email_verified ? '邮箱已验证' : '邮箱未验证'} · QQ ${u.qq_bound ? '已绑定' : '未绑定'} · 登录次数 ${u.login_count ?? 0} · 最近登录 ${F(u.last_login_at)}</p>
+    <p class="muted">昵称：${E(p.nickname || '')} · 简介：${E(p.bio || '')} · 最近登录 IP：${E(u.last_login_ip || '—')}</p>
+    <p><button class="btn light" id="revokeAll" data-id="${u.id}">撤销该用户全部会话</button></p>
+    <h3 style="font-size:14px;margin:14px 0 8px">登录记录（最近 50 条）</h3>
+    <table><thead><tr><th>时间</th><th>账号</th><th>结果</th><th>原因</th><th>设备</th><th>IP</th></tr></thead>
+    <tbody>${(r.logins || []).map((l) => `<tr><td>${F(l.created_at)}</td><td>${E(l.account)}</td><td><span class="tag ${l.success ? 'ok' : 'err'}">${l.success ? '成功' : '失败'}</span></td><td>${E(l.reason || '')}</td><td>${E(l.device_name || '-')}</td><td>${E(l.ip || '-')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">暂无登录记录</td></tr>'}</tbody></table>
+    <h3 style="font-size:14px;margin:14px 0 8px">状态变化记录</h3>
+    <table><thead><tr><th>时间</th><th>操作</th><th>原因</th><th>管理员</th></tr></thead>
+    <tbody>${(r.statusLogs || []).map((l) => `<tr><td>${F(l.created_at)}</td><td>${E(({ disable: '禁用账号', restore: '解封账号', reset_password: '重置密码', change_email: '改邮箱', change_username: '改用户名', soft_delete: '软删除', restore_deleted: '恢复删除' })[l.action] || l.action)}</td><td>${E(l.reason || '')}</td><td>${E(l.admin_name || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">暂无记录</td></tr>'}</tbody></table>
+    <h3 style="font-size:14px;margin:14px 0 8px">登录会话</h3>
+    <table><thead><tr><th>会话</th><th>设备</th><th>平台</th><th>创建</th><th>最近活动</th><th>状态</th></tr></thead>
+    <tbody>${r.sessions.map((s) => `<tr><td>${s.id}</td><td>${E(s.device_name || '-')}</td><td>${E(s.platform || '-')}</td><td>${F(s.created_at)}</td><td>${F(s.last_seen_at)}</td><td>${s.revoked_at ? '已撤销' : (s.expired ? '已过期' : '有效')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">暂无会话</td></tr>'}</tbody></table></div>`
+  $('#revokeAll').onclick = async () => { if (!confirm('确认撤销该用户全部登录会话？')) return; await NA.api('POST', '/api/admin/users/' + id + '/sessions/revoke', {}); showUserDetail(id) }
+}
+
+/* ---------- 公告管理（第二十轮一期升级：编辑 / 发布 / 下线 / 置顶 / 发布时间 / 结束时间） ---------- */
+function toLocalInput(ts) { if (!ts) return ''; const d = new Date(ts); if (isNaN(d)) return ''; const p = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) }
+const ANN_STATUS_LABEL = { draft: '草稿', published: '已发布', withdrawn: '已下线' }
+async function renderAnnouncements() {
+  const r = await NA.api('GET', '/api/admin/announcements')
+  const a = window.__editAnn || null
+  $('#main').innerHTML = `<div class="card"><h2>公告管理</h2>
+    <div class="form-row"><label>标题<input id="anTitle" type="text" value="${E(a ? a.title : '')}" maxlength="120" /></label>
+      <label>类型<select id="anType">${['official:官方公告','release:版本更新','feature:功能介绍','event:活动公告','maintenance:维护通知','shutdown:停运公告'].map((x) => { const [v, l] = x.split(':'); return `<option value="${v}" ${a && a.type === v ? 'selected' : ''}>${l}</option>` }).join('')}</select></label>
+      <label>状态<select id="anStatus">${['published:发布','draft:草稿','withdrawn:已下线'].map((x) => { const [v, l] = x.split(':'); return `<option value="${v}" ${a && a.status === v ? 'selected' : ''}>${l}</option>` }).join('')}</select></label>
+      <label>置顶<select id="anPinned"><option value="false" ${a && !a.pinned ? 'selected' : ''}>否</option><option value="true" ${a && a.pinned ? 'selected' : ''}>是</option></select></label></div>
+    <div class="form-row"><label>摘要<input id="anSummary" type="text" value="${E(a ? a.summary : '')}" /></label><label>发布时间（可空=立即）<input id="anPub" type="datetime-local" value="${a ? E(toLocalInput(a.publish_time || a.publish_at || a.published_at)) : ''}" /></label><label>结束时间（可空=长期）<input id="anEnds" type="datetime-local" value="${a ? E(toLocalInput(a.ends_at)) : ''}" /></label></div>
+    <label class="muted">正文<textarea id="anBody">${E(a ? a.body : '')}</textarea></label>
+    <p><button class="btn" id="anCreate">${a ? '保存修改' : '发布公告'}</button> ${a ? '<button class="btn light" id="anCancel">取消编辑</button>' : ''}</p>
+    <table><thead><tr><th>ID</th><th>标题</th><th>类型</th><th>状态</th><th>置顶</th><th>发布时间</th><th>结束时间</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((x) => { const st = x.status || 'published'; return `<tr><td>${x.id}</td><td>${E(x.title)}</td><td>${E(x.type)}</td><td><span class="tag ${st === 'published' ? 'ok' : st === 'draft' ? 'warn' : ''}">${ANN_STATUS_LABEL[st] || st}</span></td><td>${x.pinned ? '是' : '否'}</td><td>${F(x.publish_time || x.publish_at || x.published_at)}</td><td>${x.ends_at ? F(x.ends_at) : '长期'}</td>
+      <td><button class="btn light an-edit" data-id="${x.id}">编辑</button>${st === 'published' ? `<button class="btn light an-withdraw" data-id="${x.id}">下线</button>` : `<button class="btn light an-pub" data-id="${x.id}">发布</button>`}<button class="btn light an-pin" data-id="${x.id}" data-v="${x.pinned ? 'false' : 'true'}">${x.pinned ? '取消置顶' : '置顶'}</button><button class="btn danger an-del" data-id="${x.id}">删除</button></td></tr>` }).join('') || '<tr><td colspan="8" class="muted">暂无公告</td></tr>'}</tbody></table>
+    <p class="muted">App 接口 GET /api/v1/announcements 只返回「已发布 + 发布时间已到 + 未过结束时间」的公告，不返回草稿 / 已下线 / 未来公告。</p>
+  </div>`
+  const readForm = () => ({ title: $('#anTitle').value.trim(), summary: $('#anSummary').value, body: $('#anBody').value, type: $('#anType').value, pinned: $('#anPinned').value === 'true', status: $('#anStatus').value, publishAt: $('#anPub').value ? new Date($('#anPub').value).toISOString() : null, endsAt: $('#anEnds').value ? new Date($('#anEnds').value).toISOString() : null })
+  $('#anCreate').onclick = async () => {
+    try {
+      if (a) { await NA.api('PATCH', '/api/admin/announcements/' + a.id, readForm()); window.__editAnn = null; flash('公告已保存') }
+      else { await NA.api('POST', '/api/admin/announcements', readForm()); flash('公告已保存') }
+      renderAnnouncements()
+    } catch (e) { flash(E(e.message), false) }
+  }
+  if ($('#anCancel')) $('#anCancel').onclick = () => { window.__editAnn = null; renderAnnouncements() }
+  document.querySelectorAll('.an-edit').forEach((b) => { b.onclick = () => { window.__editAnn = r.items.find((x) => String(x.id) === String(b.dataset.id)); renderAnnouncements() } })
+  document.querySelectorAll('.an-withdraw').forEach((b) => { b.onclick = async () => { try { await NA.api('POST', '/api/admin/announcements/' + b.dataset.id + '/withdraw', {}); flash('公告已下线（App 不再展示）'); renderAnnouncements() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.an-pub').forEach((b) => { b.onclick = async () => { try { await NA.api('POST', '/api/admin/announcements/' + b.dataset.id + '/publish', {}); flash('公告已发布'); renderAnnouncements() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.an-pin').forEach((b) => { b.onclick = async () => { try { await NA.api('PATCH', '/api/admin/announcements/' + b.dataset.id, { pinned: b.dataset.v === 'true' }); renderAnnouncements() } catch (e) { flash(E(e.message), false) } } })
+  document.querySelectorAll('.an-del').forEach((b) => { b.onclick = async () => { if (!confirm('确认删除该公告？删除后不可恢复。')) return; try { await NA.api('DELETE', '/api/admin/announcements/' + b.dataset.id); flash('公告已删除'); renderAnnouncements() } catch (e) { flash(E(e.message), false) } } })
+}
+
+/* ---------- 维护状态（第二十轮一期升级：一键开关 + 编辑） ---------- */
+async function renderMaintenance() {
+  const r = await NA.api('GET', '/api/admin/maintenance'); const m = r.maintenance || {}
+  const aff = Array.isArray(m.affected) ? m.affected.join(',') : ''
+  const isOn = m.status === 'maintenance' || m.status === 'stopped' || m.status === 'ending'
+  $('#main').innerHTML = `<div class="card"><h2>维护模式</h2>
+    <div class="grid" style="margin-bottom:14px">
+      <div class="kpi"><div class="n">${isOn ? '维护中' : '正常运行'}</div><div class="l">当前状态（${E(m.status || 'normal')} / ${E(m.scope || 'full')}）</div></div>
+      <div class="kpi"><div class="n">${E(m.expected_end_at || '—')}</div><div class="l">预计恢复时间</div></div>
+      <div class="kpi"><div class="n">${F(m.updated_at)}</div><div class="l">最近更新</div></div>
+    </div>
+    <p class="row">
+      <button class="btn ${isOn ? 'light' : ''}" id="mtOn" data-testid="maintenance-on" ${m.status === 'maintenance' && m.scope === 'full' ? 'disabled' : ''}>一键开启全站维护</button>
+      <button class="btn ${isOn ? '' : 'light'}" id="mtOff" data-testid="maintenance-off" ${!isOn || m.status === 'normal' ? 'disabled' : ''}>一键关闭维护（恢复正常）</button>
+    </p>
+    <p class="muted">一键开启后 App 会显示维护弹窗（标题：系统维护中，除非下方填写了自定义标题）；关闭后 App 自动恢复正常（30 秒内自动复查）。单模块维护请选「单独模块」。</p>
+  </div>
+  <div class="card"><h2>维护内容编辑</h2>
+    <div class="form-row"><label>状态<select id="mtStatus"><option value="normal">正常运营</option><option value="maintenance">维护中</option><option value="ending">即将维护 / 即将停止运营</option><option value="stopped">停止运营</option></select></label>
+    <label>范围<select id="mtScope"><option value="full">全站</option><option value="partial">单独模块</option></select></label></div>
+    <div class="form-row"><label>维护标题<input id="mtTitle" type="text" value="${E(m.title || '')}" /></label><label>预计恢复时间<input id="mtEnd" type="text" value="${E(m.expected_end_at || '')}" placeholder="如 2026-12-23 04:00" /></label></div>
+    <div class="form-row"><label>维护原因<input id="mtReason" type="text" value="${E(m.reason || '')}" /></label><label>影响模块（逗号分隔：music,drama,tv,games）<input id="mtAff" type="text" value="${E(aff)}" /></label></div>
+    <label class="muted">维护说明<textarea id="mtDetail">${E(m.detail || '')}</textarea></label>
+    <p><button class="btn" id="mtSave">保存</button></p>
+    <p class="muted">App 接口：GET /api/v1/maintenance 返回 maintenance / title / message / estimatedRecoveryTime。网络故障不会被 App 当成维护。</p>
+  </div>`
+  $('#mtStatus').value = m.status || 'normal'; $('#mtScope').value = m.scope || 'full'
+  $('#mtOn').onclick = async () => { if (!confirm('确认一键开启全站维护？所有 App 用户将看到维护弹窗。')) return; try { await NA.api('POST', '/api/admin/maintenance/toggle', { on: true }); flash('已开启全站维护'); renderMaintenance() } catch (e) { flash(E(e.message), false) } }
+  $('#mtOff').onclick = async () => { try { await NA.api('POST', '/api/admin/maintenance/toggle', { on: false }); flash('已关闭维护，恢复正常运营'); renderMaintenance() } catch (e) { flash(E(e.message), false) } }
+  $('#mtSave').onclick = async () => {
+    try {
+      await NA.api('PUT', '/api/admin/maintenance', { status: $('#mtStatus').value, scope: $('#mtScope').value, title: $('#mtTitle').value, reason: $('#mtReason').value, expectedEndAt: $('#mtEnd').value, affected: $('#mtAff').value.split(',').map((x) => x.trim()).filter(Boolean), detail: $('#mtDetail').value })
+      flash('维护状态已保存'); renderMaintenance()
+    } catch (e) { flash(E(e.message), false) }
+  }
+}
+
+/* ---------- 版本更新管理（第二十轮一期新增） ---------- */
+async function renderVersions() {
+  const r = await NA.api('GET', '/api/admin/versions')
+  const ed = window.__editVer || null
+  $('#main').innerHTML = `<div class="card"><h2>版本更新管理</h2>
+    <div class="form-row"><label>版本号<input id="vNum" type="text" placeholder="如 0.2.0" value="${E(ed ? ed.version : '')}" /></label>
+      <label>下载地址（必须 HTTPS）<input id="vUrl" type="text" placeholder="https://…/app.apk" value="${E(ed ? ed.download_url : '')}" /></label>
+      <label>或上传 APK 到服务器<input id="vApkFile" type="file" accept=".apk,application/vnd.android.package-archive" /></label>
+      <label>是否强制更新<select id="vForce"><option value="false" ${ed && ed.force_update ? '' : 'selected'}>普通更新（可稍后）</option><option value="true" ${ed && ed.force_update ? 'selected' : ''}>强制更新</option></select></label></div>
+    <div class="form-row"><label>状态<select id="vStatus"><option value="published">发布</option><option value="draft">草稿</option><option value="withdrawn">下线</option></select></label>
+      <label>发布时间（可空=立即）<input id="vTime" type="datetime-local" value="${ed ? E(toLocalInput(ed.publish_time)) : ''}" /></label></div>
+    <label class="muted">更新说明<textarea id="vNotes">${E(ed ? ed.release_notes : '')}</textarea></label>
+    <p><button class="btn light" id="vUpload">⬆ 上传 APK</button> <span id="vUploadInfo" class="muted">${ed && ed.file_size ? '已上传文件 ' + NA.bytes(ed.file_size) : '选好 APK 点上传，成功自动填下载地址（上限 200MB）'}</span></p>
+    <div id="vProgressWrap" style="display:none;height:10px;background:rgba(255,255,255,.08);border-radius:6px;overflow:hidden;margin:6px 0"><div id="vProgress" style="height:100%;width:0;background:linear-gradient(90deg,#a3a3a3,#fff);transition:width .2s"></div></div>
+    <p><button class="btn" id="vSave">${ed ? '保存修改' : '发布版本'}</button> ${ed ? '<button class="btn light" id="vCancel">取消编辑</button>' : ''}</p>
+    <table><thead><tr><th>ID</th><th>版本号</th><th>下载地址</th><th>文件大小</th><th>强制</th><th>状态</th><th>发布时间</th><th>更新说明</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((v) => `<tr><td>${v.id}</td><td>${E(v.version)}</td><td style="max-width:260px;overflow:hidden;text-overflow:ellipsis">${E(v.download_url)}</td><td>${v.file_size ? NA.bytes(v.file_size) : '—'}</td><td>${v.force_update ? '<span class="tag err">强制</span>' : '普通'}</td><td>${E(v.status)}</td><td>${F(v.publish_time)}</td><td>${E((v.release_notes || '').slice(0, 40))}</td>
+      <td><button class="btn light v-edit" data-id="${v.id}">编辑</button>${v.status === 'published' ? `<button class="btn light v-withdraw" data-id="${v.id}">下线</button>` : `<button class="btn light v-pub" data-id="${v.id}">发布</button>`}<button class="btn danger v-del" data-id="${v.id}">删除</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">暂无版本记录</td></tr>'}</tbody></table>
+    <p class="muted">App 接口：GET /api/v1/version（未登录可访问）返回最新已发布且到时间的版本。App 只提示更新，不自动安装 APK。</p>
+  </div>`
+  $('#vStatus').value = ed ? ed.status : 'published'
+  window.__apkMeta = ed ? { fileSize: ed.file_size || null, fileSha256: ed.file_sha256 || '', fileName: ed.file_name || '' } : {}
+  $('#vUpload').onclick = () => {
+    const f = $('#vApkFile').files[0]
+    if (!f) return flash('先选择 APK 文件', false)
+    if (!/\.apk$/i.test(f.name)) return flash('只能上传 .apk 文件', false)
+    if (f.size > 200 * 1024 * 1024) return flash('APK 不能超过 200MB', false)
+    const fd = new FormData(); fd.append('version', $('#vNum').value.trim()); fd.append('file', f)
+    const xhr = new XMLHttpRequest(); xhr.open('POST', '/api/admin/versions/upload-apk')
+    xhr.setRequestHeader('authorization', 'Bearer ' + NA.token())
+    $('#vProgressWrap').style.display = 'block'; $('#vUpload').disabled = true
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) { const pct = Math.round(e.loaded / e.total * 100); $('#vProgress').style.width = pct + '%'; $('#vUploadInfo').textContent = '上传中 ' + pct + '%（' + NA.bytes(e.loaded) + ' / ' + NA.bytes(e.total) + '）' } }
+    xhr.onload = () => {
+      $('#vUpload').disabled = false
+      let d = null; try { d = JSON.parse(xhr.responseText) } catch {}
+      if (xhr.status >= 200 && xhr.status < 300 && d && d.ok) {
+        $('#vUrl').value = d.downloadUrl
+        window.__apkMeta = { fileSize: d.size, fileSha256: d.sha256, fileName: d.fileName }
+        $('#vUploadInfo').textContent = '✅ 上传成功 ' + NA.bytes(d.size) + '，下载地址已自动填好，点发布版本即可'
+        flash('APK 上传成功')
+      } else { $('#vProgressWrap').style.display = 'none'; flash(E(d && d.error ? d.error.message : '上传失败 HTTP ' + xhr.status), false) }
+    }
+    xhr.onerror = () => { $('#vUpload').disabled = false; $('#vProgressWrap').style.display = 'none'; flash('上传失败，网络错误', false) }
+    xhr.send(fd)
+  }
+  $('#vSave').onclick = async () => {
+    const body = { version: $('#vNum').value.trim(), downloadUrl: $('#vUrl').value.trim(), releaseNotes: $('#vNotes').value, forceUpdate: $('#vForce').value === 'true', status: $('#vStatus').value, publishTime: $('#vTime').value ? new Date($('#vTime').value).toISOString() : null, ...(window.__apkMeta || {}) }
+    try { if (ed) { await NA.api('PATCH', '/api/admin/versions/' + ed.id, body); window.__editVer = null; flash('版本已保存') } else { await NA.api('POST', '/api/admin/versions', body); flash('版本已发布') } renderVersions() } catch (e) { flash(E(e.message), false) }
+  }
+  if ($('#vCancel')) $('#vCancel').onclick = () => { window.__editVer = null; renderVersions() }
+  document.querySelectorAll('.v-edit').forEach((b) => { b.onclick = () => { window.__editVer = r.items.find((x) => String(x.id) === String(b.dataset.id)); renderVersions() } })
+  document.querySelectorAll('.v-withdraw').forEach((b) => { b.onclick = async () => { await NA.api('PATCH', '/api/admin/versions/' + b.dataset.id, { status: 'withdrawn' }); flash('版本已下线'); renderVersions() } })
+  document.querySelectorAll('.v-pub').forEach((b) => { b.onclick = async () => { await NA.api('PATCH', '/api/admin/versions/' + b.dataset.id, { status: 'published' }); flash('版本已发布'); renderVersions() } })
+  document.querySelectorAll('.v-del').forEach((b) => { b.onclick = async () => { if (!confirm('确认删除该版本记录？')) return; await NA.api('DELETE', '/api/admin/versions/' + b.dataset.id); renderVersions() } })
+}
+
+/* ---------- 反馈管理（第二十轮一期新增） ---------- */
+const FB_TYPES = { bug: '问题反馈', feature: '功能建议', content: '内容相关', experience: '体验建议', other: '其他' }
+const FB_STATUS = { pending: '待处理', processing: '处理中', resolved: '已处理' }
+let fbFilter = { type: '', status: '', q: '' }
+async function renderFeedback() {
+  const p = new URLSearchParams(); if (fbFilter.type) p.set('type', fbFilter.type); if (fbFilter.status) p.set('status', fbFilter.status); if (fbFilter.q) p.set('q', fbFilter.q)
+  const r = await NA.api('GET', '/api/admin/feedback?' + p.toString())
+  $('#main').innerHTML = `<div class="card"><h2>反馈管理</h2>
+    <div class="row"><select id="fbType"><option value="">全部类型</option>${Object.keys(FB_TYPES).map((k) => `<option value="${k}" ${fbFilter.type === k ? 'selected' : ''}>${FB_TYPES[k]}</option>`).join('')}</select>
+    <select id="fbStatus"><option value="">全部状态</option>${Object.keys(FB_STATUS).map((k) => `<option value="${k}" ${fbFilter.status === k ? 'selected' : ''}>${FB_STATUS[k]}</option>`).join('')}</select>
+    <input id="fbQ" type="text" placeholder="搜索标题 / 内容" value="${E(fbFilter.q)}" /><button class="btn light" id="fbGo">筛选</button><span class="muted">共 ${r.total} 条</span></div>
+    <table><thead><tr><th>ID</th><th>类型</th><th>标题</th><th>提交用户</th><th>版本</th><th>状态</th><th>提交时间</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((f) => `<tr><td>${f.id}</td><td>${E(FB_TYPES[f.type] || f.type)}</td><td>${E(f.title)}</td><td>${E(f.user_nickname || f.user_username || '未登录用户')}</td><td>${E(f.app_version || '-')}</td><td><span class="tag ${f.status === 'resolved' ? 'ok' : f.status === 'processing' ? 'warn' : ''}">${FB_STATUS[f.status] || f.status}</span></td><td>${F(f.created_at)}</td><td><button class="btn light fb-view" data-id="${f.id}">详情 / 回复</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">暂无反馈</td></tr>'}</tbody></table>
+  </div><div id="fbDetail"></div>`
+  $('#fbGo').onclick = () => { fbFilter = { type: $('#fbType').value, status: $('#fbStatus').value, q: $('#fbQ').value.trim() }; renderFeedback() }
+  document.querySelectorAll('.fb-view').forEach((b) => { b.onclick = () => showFeedback(b.dataset.id) })
+}
+async function showFeedback(id) {
+  const r = await NA.api('GET', '/api/admin/feedback/' + id); const f = r.item
+  $('#fbDetail').innerHTML = `<div class="card"><h2>反馈详情 #${f.id}</h2>
+    <p><b>${E(f.title)}</b> <span class="muted">· ${E(FB_TYPES[f.type] || f.type)} · ${F(f.created_at)} · 提交版本 ${E(f.app_version || '-')} · 联系方式 ${E(f.contact || '未填写')}</span></p>
+    <p style="white-space:pre-wrap;line-height:1.7">${E(f.content)}</p>
+    <div class="form-row"><label>状态<select id="fbSt"><option value="pending" ${f.status === 'pending' ? 'selected' : ''}>待处理</option><option value="processing" ${f.status === 'processing' ? 'selected' : ''}>处理中</option><option value="resolved" ${f.status === 'resolved' ? 'selected' : ''}>已处理</option></select></label></div>
+    <label class="muted">管理员回复（App 用户可见）<textarea id="fbReply">${E(f.reply || '')}</textarea></label>
+    <p><button class="btn" id="fbSave">保存处理结果与回复</button></p>
+    ${f.replied_at ? `<p class="muted">上次回复：${F(f.replied_at)}</p>` : ''}
+  </div>`
+  $('#fbSave').onclick = async () => { try { await NA.api('PATCH', '/api/admin/feedback/' + id, { status: $('#fbSt').value, reply: $('#fbReply').value }); flash('反馈处理已保存'); renderFeedback(); showFeedback(id) } catch (e) { flash(E(e.message), false) } }
+}
+
+/* ---------- 数据源管理 ---------- */
+async function renderSources() {
+  const r = await NA.api('GET', '/api/admin/sources')
+  $('#main').innerHTML = `<div class="card"><h2>数据源管理 <span class="muted">（仅独立后台可见）</span></h2>
+    <div class="form-row"><label>名称<input id="srName" type="text" /></label><label>内部标识<input id="srKey" type="text" /></label><label>配置状态<input id="srCfg" type="text" value="ok" /></label><label>解析状态<input id="srParse" type="text" /></label></div>
+    <div class="form-row"><label>请求状态<input id="srReq" type="text" /></label><label>兼容情况<input id="srCompat" type="text" /></label><label>错误信息<input id="srErr" type="text" /></label></div>
+    <p><button class="btn" id="srAdd">新增数据源</button></p>
+    <table><thead><tr><th>ID</th><th>名称</th><th>内部标识</th><th>配置</th><th>解析</th><th>请求</th><th>兼容</th><th>启用</th><th>最后检查</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((s) => `<tr><td>${s.id}</td><td>${E(s.name)}</td><td>${E(s.internal_key)}</td><td>${E(s.config_status)}</td><td>${E(s.parse_status)}</td><td>${E(s.request_status)}</td><td>${E(s.compat)}</td><td>${s.enabled ? '是' : '否'}</td><td>${F(s.last_checked_at)}</td>
+    <td><button class="btn light sr-tog" data-id="${s.id}" data-e="${s.enabled ? 'false' : 'true'}">${s.enabled ? '停用' : '启用'}</button> <button class="btn danger sr-del" data-id="${s.id}">删除</button></td></tr>`).join('')}</tbody></table>
+    <p class="muted">未经确认授权的内容来源不得自动启用；不得绕过付费、登录、DRM 或访问保护。</p>
+  </div>`
+  $('#srAdd').onclick = async () => { try { await NA.api('POST', '/api/admin/sources', { name: $('#srName').value, internalKey: $('#srKey').value, configStatus: $('#srCfg').value, parseStatus: $('#srParse').value, requestStatus: $('#srReq').value, compat: $('#srCompat').value, error: $('#srErr').value }); renderSources() } catch (e) { flash(E(e.message), false) } }
+  document.querySelectorAll('.sr-tog').forEach((b) => { b.onclick = async () => { await NA.api('PATCH', '/api/admin/sources/' + b.dataset.id, { enabled: b.dataset.e === 'true' }); renderSources() } })
+  document.querySelectorAll('.sr-del').forEach((b) => { b.onclick = async () => { if (confirm('确认删除该数据源记录？')) { await NA.api('DELETE', '/api/admin/sources/' + b.dataset.id); renderSources() } } })
+}
+
+/* ---------- 服务器管理 ---------- */
+async function renderServer() {
+  const r = await NA.api('GET', '/api/admin/server')
+  const bar = (pct) => { const v = Math.min(100, Math.max(0, Number(pct) || 0)); const c = v >= 90 ? '#f87171' : v >= 80 ? '#fbbf24' : '#e5e5e5'; return `<div style="height:8px;border-radius:99px;background:rgba(255,255,255,.08);margin-top:10px;overflow:hidden"><div style="height:100%;width:${v}%;border-radius:99px;background:${c}"></div></div>` }
+  $('#main').innerHTML = `<div class="card"><h2>服务器管理</h2>
+    <div class="grid">
+      <div class="kpi"><div class="n">${r.server.cpu.count}</div><div class="l">CPU 配额（核）</div></div>
+      <div class="kpi"><div class="n">${B(r.server.memory.processUsed ?? r.server.memory.used)}</div><div class="l">进程内存</div></div>
+      <div class="kpi"><div class="n" style="font-size:20px">${B(r.server.memory.used)} / ${B(r.server.memory.total)}</div><div class="l">内存已用（配额 ${r.server.memory.percent}%）</div>${bar(r.server.memory.percent)}</div>
+      <div class="kpi"><div class="n" style="font-size:20px">${r.server.disk ? B(r.server.disk.used) + ' / ' + B(r.server.disk.total) : '—'}</div><div class="l">磁盘已用（应用占用 ${r.server.disk ? r.server.disk.percent + '%' : ''}）</div>${r.server.disk ? bar(r.server.disk.percent) : ''}</div>
+      <div class="kpi"><div class="n">${r.server.uptime}s</div><div class="l">API 运行时间</div></div>
+      <div class="kpi"><div class="n">${E(r.database.status)}</div><div class="l">数据库状态 · ${r.database.latencyMs ?? '—'}ms</div></div>
+    </div>
+    <p class="muted">主机名：${E(r.server.hostname)} · Node ${E(r.server.node)} · ${E(r.server.platform)} · PID ${r.api.pid}</p>
+  </div>
+  <div class="card"><h2>最近异常记录</h2>${r.errors.length ? '<table><thead><tr><th>时间</th><th>操作</th><th>对象</th></tr></thead><tbody>' + r.errors.map((e) => `<tr><td>${F(e.created_at)}</td><td>${E(e.action)}</td><td>${E(e.target)} ${E(JSON.stringify(e.detail))}</td></tr>`).join('') + '</tbody></table>' : '<p class="muted">暂无异常记录</p>'}</div>
+  <div class="card"><h2>服务日志文件</h2>${r.logs.length ? r.logs.map((l) => `<p class="muted">${E(l.name)} · ${B(l.size)}</p>`).join('') : '<p class="muted">暂无日志文件</p>'}<p class="muted">不显示 SSH 私钥、服务器密码、数据库密码；不提供任意命令执行。</p></div>`
+}
+
+/* ---------- 运营数据 ---------- */
+async function renderStats() {
+  const r = await NA.api('GET', '/api/admin/stats')
+  $('#main').innerHTML = `<div class="card"><h2>运营数据（汇总）</h2>
+    <div class="grid">
+      <div class="kpi"><div class="n">${r.users.total}</div><div class="l">注册用户总数</div></div>
+      <div class="kpi"><div class="n">${r.users.today}</div><div class="l">今日注册</div></div>
+      <div class="kpi"><div class="n">${r.favorites}</div><div class="l">云端收藏总数</div></div>
+      <div class="kpi"><div class="n">${r.playHistory}</div><div class="l">云端播放历史</div></div>
+      <div class="kpi"><div class="n">${r.apiRequestsToday}</div><div class="l">今日 API 请求</div></div>
+    </div>
+  </div>
+  <div class="card"><h2>用户注册趋势（近 14 天）</h2>${r.registerByDay.length ? '<table><thead><tr><th>日期</th><th>注册数</th></tr></thead><tbody>' + r.registerByDay.map((d) => `<tr><td>${E(d.day)}</td><td>${d.count}</td></tr>`).join('') + '</tbody></table>' : '<p class="muted">暂无数据</p>'}</div>
+  <div class="card"><h2>API 请求（近 7 天）</h2>${r.routeStats.length ? '<table><thead><tr><th>路由</th><th>方法</th><th>次数</th></tr></thead><tbody>' + r.routeStats.map((x) => `<tr><td>${E(x.route)}</td><td>${E(x.method)}</td><td>${x.count}</td></tr>`).join('') + '</tbody></table>' : '<p class="muted">暂无数据</p>'}</div>`
+}
+
+/* ---------- 操作日志 ---------- */
+async function renderLogs() {
+  const r = await NA.api('GET', '/api/admin/logs')
+  $('#main').innerHTML = `<div class="card"><h2>运营操作日志</h2>
+    <table><thead><tr><th>时间</th><th>管理员</th><th>操作</th><th>对象</th><th>详情</th><th>IP</th></tr></thead>
+    <tbody>${r.items.map((l) => `<tr><td>${F(l.created_at)}</td><td>${E(l.admin_name)}</td><td>${E(l.action)}</td><td>${E(l.target)}</td><td>${E(JSON.stringify(l.detail))}</td><td>${E(l.ip)}</td></tr>`).join('')}</tbody></table>
+  </div>`
+}
+
+init()
+</script>
+</body>
+</html>

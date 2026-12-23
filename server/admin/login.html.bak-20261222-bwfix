@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>念孤工具箱 · 运营管理后台登录</title>
+<link rel="stylesheet" href="/admin.css" />
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="login-logo">念</div>
+    <h1>念孤工具箱</h1>
+    <p class="sub">运营管理后台 · 管理员专用（不是 App 页面）</p>
+    <label for="u">管理员账号</label>
+    <input id="u" type="text" placeholder="请输入管理员账号" autocomplete="username" />
+    <label for="p">管理员密码</label>
+    <input id="p" type="password" placeholder="请输入管理员密码" autocomplete="current-password" />
+    <button id="go" class="btn" type="button">登 录</button>
+    <div id="msg" class="msg" style="display:none"></div>
+    <p class="login-foot">管理员权限由服务器校验<br />连续 5 次失败将临时锁定 15 分钟</p>
+  </div>
+</div>
+<script src="/api.js"></script>
+<script>
+const $ = (id) => document.getElementById(id)
+async function login() {
+  const msg = $('msg'); msg.style.display = 'none'
+  try {
+    const r = await NA.api('POST', '/api/admin/login', { username: $('u').value.trim(), password: $('p').value })
+    NA.setToken(r.token); location.href = '/dashboard.html'
+  } catch (e) { msg.style.display = 'block'; msg.className = 'msg err'; msg.textContent = e.message || '登录失败' }
+}
+$('go').onclick = login
+$('p').onkeydown = (e) => { if (e.key === 'Enter') login() }
+if (NA.token()) location.href = '/dashboard.html'
+</script>
+</body>
+</html>

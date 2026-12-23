@@ -1,0 +1,194 @@
+/**
+ * 第二十一轮 · 第二期 · 数据源智能调度
+ *
+ * - 定时巡检 source_configs（enabled=true 且 !manual_disabled）：HTTP 请求（超时上限 timeout_ms），记录响应时间
+ * - 连续失败达到 fail_threshold → 自动暂时禁用（enabled=false, auto_disabled=true），写 dispatch 日志
+ * - 后续巡检仍探测自动禁用的源，连续成功达到 recover_threshold → 自动恢复 enabled=true（不恢复 manual_disabled）
+ * - 人工禁用优先级最高：manual_disabled=true 的源永不被自动启用
+ * - 调度任务有内存锁防重复运行；并发受限 max_concurrency；不把配置读取成功当播放成功（只测 HTTP 可达）
+ */
+import { query, one } from './db.mjs'
+
+let running = false
+let timer = null
+let schedulerStartedAt = 0
+let tickBusy = false
+
+export async function getDispatchSettings() {
+  const s = await one('select * from dispatch_settings where id = 1')
+  return s || { enabled: true, interval_seconds: 1800, timeout_ms: 8000, fail_threshold: 3, recover_threshold: 2, max_concurrency: 2 }
+}
+
+/** 第二十四轮：探测目标优先用 api_url（第二十三轮新增的源地址字段）；没有则退回 internal_key（旧数据） */
+export function probeTargetOf(src) {
+  const a = String(src?.api_url || '').trim()
+  if (/^https?:\/\//i.test(a)) return a
+  const k = String(src?.internal_key || '').trim()
+  return /^https?:\/\//i.test(k) ? k : ''
+}
+export function isProbeable(src) { return !!probeTargetOf(src) }
+
+async function probeSource(src, timeoutMs) {
+  // 只探测 http(s) 目标：非 URL 的内部标识不做网络请求（也不会被当作失败计数 → 不会误自动禁用）
+  if (isProbeable(src)) {
+    const url = probeTargetOf(src)
+    // 超时必须有上限（1s ~ 15s，且不超过配置的 timeout_ms 上限 15s）
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), Math.min(15000, Math.max(1000, timeoutMs)))
+    const t0 = Date.now()
+    try {
+      const res = await fetch(url, { method: 'GET', signal: ctl.signal, redirect: 'manual' })
+      const latency = Date.now() - t0
+      if (res.status >= 200 && res.status < 400) return { ok: true, latency, error: '' }
+      return { ok: false, latency, error: 'HTTP ' + res.status }
+    } catch (e) {
+      return { ok: false, latency: Date.now() - t0, error: (e?.name === 'AbortError') ? 'timeout' : 'network_error' }
+    } finally { clearTimeout(t) }
+  }
+  return { ok: false, latency: 0, error: 'no_probe_target', skipped: true }
+}
+
+async function ensureHealthRow(src) {
+  let h = await one('select * from source_health where source_id = $1', [src.id])
+  if (!h) {
+    await query('insert into source_health (source_id) values ($1) on conflict (source_id) do nothing', [src.id])
+    h = await one('select * from source_health where source_id = $1', [src.id])
+  }
+  return h
+}
+
+async function logDispatch(srcId, name, action, detail = {}) {
+  try { await query('insert into source_dispatch_logs (source_id, source_name, action, detail) values ($1,$2,$3,$4::jsonb)', [srcId, name || '', action, JSON.stringify(detail)]) } catch { /* ignore */ }
+}
+
+/** 对单个数据源执行一次健康检查（含阈值判定 + 自动禁用/恢复） */
+export async function checkSourceById(id, { manual = false } = {}) {
+  const src = await one('select * from source_configs where id = $1', [id])
+  if (!src) return null
+  const s = await getDispatchSettings()
+  let h = await ensureHealthRow(src)
+  // 人工禁用优先级最高：处于人工禁用状态的来源不参与探测/自动恢复（必须由管理员手动启用）
+  if (h.manual_disabled) return { sourceId: src.id, skipped: true, reason: 'manual_disabled', ok: false, latencyMs: null, health: h.health }
+  const probe = await probeSource(src, Number(s.timeout_ms) || 8000)
+  // 未配置可探测的 http(s) 目标：跳过（不计失败、不改健康度、不写日志），绝不把配置读取当成可用/不可用
+  if (probe.skipped) {
+    await query('update source_health set last_checked_at = now() where source_id = $1', [src.id])
+    return { sourceId: src.id, skipped: true, reason: 'no_probe_target', ok: false, latencyMs: null, health: h.health }
+  }
+  let failed = Number(h.consecutive_failures) || 0
+  let ok = Number(h.consecutive_successes) || 0
+  let health = h.health; let autoDisabled = !!h.auto_disabled; let reason = h.auto_reason || ''
+  let latency = h.last_latency_ms
+  if (probe.ok) {
+    ok += 1; failed = 0; latency = probe.latency
+    if (autoDisabled && ok >= Number(s.recover_threshold || 2) && !h.manual_disabled) {
+      autoDisabled = false; health = 'healthy'; reason = ''
+      await query('update source_configs set enabled = true, updated_at = now() where id = $1 and not coalesce((select manual_disabled from source_health where source_id = $1), false)', [src.id])
+      await logDispatch(src.id, src.name, 'auto_enable', { latencyMs: probe.latency, successes: ok })
+    } else if (autoDisabled) { health = 'disabled_auto' }
+    else if (failed === 0 && ok >= 1 && health !== 'healthy') { health = 'healthy'; reason = '' }
+  } else {
+    failed += 1; ok = 0
+    if (failed >= Number(s.fail_threshold || 3) && !h.manual_disabled) {
+      if (!autoDisabled) { await logDispatch(src.id, src.name, 'auto_disable', { failures: failed, error: probe.error }) }
+      autoDisabled = true; health = 'disabled_auto'; reason = probe.error || 'unreachable'
+      await query('update source_configs set enabled = false, updated_at = now() where id = $1 and not coalesce((select manual_disabled from source_health where source_id = $1), false)', [src.id])
+    } else {
+      health = failed >= 1 ? 'degraded' : health; if (health === 'disabled_auto' && !autoDisabled) health = 'degraded'
+      if (!autoDisabled) reason = probe.error || ''
+    }
+  }
+  await query(`update source_health set last_ok_at = case when $2 then now() else last_ok_at end,
+      last_fail_at = case when $2 then last_fail_at else now() end,
+      last_latency_ms = $3, consecutive_failures = $4, consecutive_successes = $5, health = $6,
+      auto_disabled = $7, auto_disabled_at = case when $7 and not auto_disabled then now() when not $7 then null else auto_disabled_at end,
+      auto_reason = $8, last_checked_at = now(), updated_at = now() where source_id = $1`,
+    [src.id, probe.ok, latency, failed, ok, health, autoDisabled, reason])
+  await logDispatch(src.id, src.name, probe.ok ? 'check_ok' : 'check_fail', { latencyMs: probe.latency, error: probe.error, health, failures: failed })
+  return { sourceId: src.id, ok: probe.ok, latencyMs: probe.latency, error: probe.error, health, failures: failed }
+}
+
+/** 全量巡检（带并发限制 + 防重复运行锁） */
+export async function runDispatchOnce({ force = false, sourceIds = null, trigger = 'manual' } = {}) {
+  if (running && !force) return { skipped: true, reason: 'already_running' }
+  running = true
+  const t0 = Date.now()
+  try {
+    const s = await getDispatchSettings()
+    let list = []
+    if (sourceIds && sourceIds.length) list = sourceIds
+    else {
+      // 只巡检：可探测（internal_key 为 http(s) 地址）、未人工禁用、且处于启用或自动禁用（待恢复探测）状态的来源
+      const rows = await query(`select c.id from source_configs c left join source_health h on h.source_id = c.id
+        where (coalesce(c.api_url, '') ~* '^https?://' or c.internal_key ~* '^https?://') and coalesce(h.manual_disabled, false) = false and (c.enabled = true or coalesce(h.auto_disabled, false) = true) order by c.id`)
+      list = rows.map((r) => r.id)
+    }
+    const results = []
+    const conc = Math.min(5, Math.max(1, Number(s.max_concurrency) || 2))
+    let idx = 0
+    async function worker() { while (idx < list.length) { const my = list[idx++]; try { results.push(await checkSourceById(my)) } catch { /* ignore */ } } }
+    await Promise.all(Array.from({ length: conc }, () => worker()))
+    const okCount = results.filter((r) => r && r.ok).length
+    // 第二十四轮：调度运行记录（dispatch_runs）—— 每次运行一条，供「调度状态」与重启恢复用
+    try { await query('insert into dispatch_runs (trigger, finished_at, duration_ms, checked, ok_count, fail_count) values ($1, now(), $2, $3, $4, $5)', [String(trigger).slice(0, 20), Date.now() - t0, results.length, okCount, results.length - okCount]) } catch { /* ignore */ }
+    return { skipped: false, checked: results.length, okCount, results }
+  } finally { running = false }
+}
+
+/** 第二十四轮：调度器运行状态（供后台「调度状态」显示） */
+export async function getSchedulerStatus() {
+  let lastRun = null
+  try { lastRun = await one('select id, trigger, started_at, finished_at, duration_ms, checked, ok_count, fail_count from dispatch_runs order by id desc limit 1') } catch { /* ignore */ }
+  let s = null
+  try { s = await getDispatchSettings() } catch { /* ignore */ }
+  const intervalSec = Number(s?.interval_seconds) || 1800
+  const lastAt = lastRun ? new Date(lastRun.started_at).getTime() : 0
+  const nextRunAt = lastAt ? new Date(lastAt + intervalSec * 1000).toISOString() : null
+  return { running: !!timer, startedAt: schedulerStartedAt || null, intervalSeconds: intervalSec, enabled: !!s?.enabled, lastRun, nextRunAt, now: new Date().toISOString() }
+}
+
+export function startScheduler() {
+  if (timer) return
+  schedulerStartedAt = Date.now()
+  // 第二十四轮：真正按 interval_seconds 调度（默认 1800 秒 = 30 分钟）。
+  // —— 每 30 秒检查一次「距上次 scheduler 运行是否已到间隔」；上次运行时间读 dispatch_runs（落库 → 进程重启后恢复节奏）。
+  const tick = async () => {
+    if (tickBusy) return
+    tickBusy = true
+    try {
+      const s = await getDispatchSettings()
+      if (!s.enabled) return
+      const last = await one("select started_at from dispatch_runs where trigger = 'scheduler' order by id desc limit 1")
+      const intervalMs = Math.max(30, Number(s.interval_seconds) || 1800) * 1000
+      const lastAt = last ? new Date(last.started_at).getTime() : 0
+      if (!lastAt || Date.now() - lastAt >= intervalMs) await runDispatchOnce({ trigger: 'scheduler' })
+    } catch { /* ignore */ } finally { tickBusy = false }
+  }
+  setTimeout(() => { void tick() }, 10000).unref?.()
+  timer = setInterval(() => { void tick() }, 30 * 1000)
+  timer.unref?.()
+}
+export function stopScheduler() { if (timer) clearInterval(timer); timer = null; schedulerStartedAt = 0 }
+
+/** 健康来源排序（App 用）：人工启用且非自动禁用；健康在前、响应快在前 */
+export async function listHealthySourcesForApp() {
+  // 第二十三轮 v3：在「只下发 enabled=true 且健康可用来源」的基础上，补充 App 需要的真实源地址字段：
+  // name / type(source_type) / api_url / category / sort_order；不暴露 internal_key / config_status / error 等后台字段。
+  const rows = await query(`select c.id, c.name, c.internal_key, c.compat, c.enabled, coalesce(h.health,'unknown') as health, coalesce(h.last_latency_ms, c.response_ms) as last_latency_ms,
+      coalesce(h.manual_disabled,false) as manual_disabled, coalesce(h.auto_disabled,false) as auto_disabled,
+      c.api_url, c.source_type, c.category, c.sort_order
+    from source_configs c left join source_health h on h.source_id = c.id
+    where c.enabled = true and coalesce(h.auto_disabled, false) = false and coalesce(h.manual_disabled, false) = false
+      and coalesce(h.health, 'unknown') in ('healthy', 'unknown', 'degraded')`)
+  // 第二十四轮：按 response_ms（last_latency_ms）升序下发；未测速的排后面，再按 sort_order / id
+  return rows.sort((a, b) => {
+    const la = a.last_latency_ms, lb = b.last_latency_ms
+    if (la === null || la === undefined) { if (lb !== null && lb !== undefined) return 1 } else if (lb === null || lb === undefined) return -1
+    else if (la !== lb) return la - lb
+    const sa = Number(a.sort_order) || 0, sb = Number(b.sort_order) || 0
+    if (sa !== sb) return sa - sb
+    return Number(a.id) - Number(b.id)
+  }).map((r) => ({
+    id: Number(r.id), name: r.name, health: r.health, latencyMs: r.last_latency_ms ?? null,
+    type: r.source_type || 'vod', apiUrl: r.api_url || '', category: r.category || '', sortOrder: Number(r.sort_order) || 0,
+  }))
+}

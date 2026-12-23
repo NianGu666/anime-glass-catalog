@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>念孤工具箱 · 运营管理后台</title>
+<link rel="stylesheet" href="/admin.css" />
+</head>
+<body>
+<div class="top">
+  <h1>念孤工具箱 · 运营管理后台</h1>
+  <div class="who"><span id="whoName">…</span> · <a href="#" id="logout" style="color:#fff">退出登录</a></div>
+</div>
+<div class="layout">
+  <nav class="side" id="nav">
+    <button data-sec="overview" class="on">运营总览</button>
+    <button data-sec="users">用户管理</button>
+    <button data-sec="announcements">公告管理</button>
+    <button data-sec="maintenance">维护状态</button>
+    <button data-sec="sources">数据源管理</button>
+    <button data-sec="server">服务器管理</button>
+    <button data-sec="stats">运营数据</button>
+    <button data-sec="logs">操作日志</button>
+  </nav>
+  <main class="main" id="main">
+    <div class="card"><p class="muted">加载中…</p></div>
+  </main>
+</div>
+<script src="/api.js"></script>
+<script>
+const $ = (s) => document.querySelector(s)
+const E = NA.esc, F = NA.fmt, B = NA.bytes
+let ME = null
+let state = { sec: 'overview' }
+
+async function init() {
+  try { const r = await NA.api('GET', '/api/admin/me'); ME = r.admin; $('#whoName').textContent = (ME.displayName || ME.username) + '（' + (ME.role || 'admin') + '）' }
+  catch { return }
+  document.querySelectorAll('#nav button').forEach((b) => { b.onclick = () => show(b.dataset.sec) })
+  $('#logout').onclick = async (ev) => { ev.preventDefault(); try { await NA.api('POST', '/api/admin/logout') } catch {} NA.setToken(''); location.href = '/login.html' }
+  show('overview')
+}
+
+function show(sec) {
+  state.sec = sec
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.sec === sec))
+  $('#main').innerHTML = '<div class="card"><p class="muted">加载中…</p></div>'
+  const fn = ({ overview: renderOverview, users: renderUsers, announcements: renderAnnouncements, maintenance: renderMaintenance, sources: renderSources, server: renderServer, stats: renderStats, logs: renderLogs })[sec]
+  fn().catch((e) => { $('#main').innerHTML = '<div class="msg err">' + E(e.message) + '</div>' })
+}
+
+function flash(html, ok = true) { const d = document.createElement('div'); d.className = 'msg ' + (ok ? 'ok' : 'err'); d.innerHTML = html; $('#main').prepend(d); setTimeout(() => d.remove(), 4000) }
+
+/* ---------- 总览 ---------- */
+async function renderOverview() {
+  const r = await NA.api('GET', '/api/admin/overview')
+  const m = r.operation || {}
+  $('#main').innerHTML = `
+  <div class="card"><h2>运营总览</h2>
+    <div class="grid">
+      <div class="kpi"><div class="n" id="ovUsers">${r.stats.users}</div><div class="l">注册用户</div></div>
+      <div class="kpi"><div class="n">${r.stats.activeSessions}</div><div class="l">活跃会话</div></div>
+      <div class="kpi"><div class="n">${r.stats.announcements}</div><div class="l">已发布公告</div></div>
+      <div class="kpi"><div class="n">${E(m.status || 'normal')}</div><div class="l">当前运营状态</div></div>
+    </div>
+  </div>
+  <div class="card"><h2>服务状态</h2>
+    <table><tbody>
+      <tr><th>服务器</th><td><span class="tag ok">${E(r.server.status)}</span> 运行 ${r.server.uptime} 秒 · Node ${E(r.server.node)} · ${E(r.server.platform)}</td></tr>
+      <tr><th>后端 API</th><td><span class="tag ok">${E(r.api.status)}</span></td></tr>
+      <tr><th>数据库连接</th><td><span class="tag ${r.database.status === 'ok' ? 'ok' : 'err'}">${E(r.database.status)}</span></td></tr>
+      <tr><th>内存</th><td>${B(r.server.memoryUsed)} 进程占用 / ${B(r.server.memoryTotal)} 总内存</td></tr>
+    </tbody></table>
+  </div>
+  <div class="card"><h2>当前运营状态</h2>
+    <p>状态：<b>${E(m.status || 'normal')}</b> · 范围：${E(m.scope || 'full')} ${m.title ? '· ' + E(m.title) : ''}</p>
+    <p class="muted">${E(m.reason || '')} ${m.expected_end_at ? '预计恢复：' + E(m.expected_end_at) : ''}</p>
+  </div>`
+}
+
+/* ---------- 用户管理 ---------- */
+async function renderUsers(q = '') {
+  const r = await NA.api('GET', '/api/admin/users?q=' + encodeURIComponent(q))
+  $('#main').innerHTML = `
+  <div class="card"><h2>用户管理</h2>
+    <div class="row"><input id="uq" type="text" placeholder="搜索用户名 / 邮箱" value="${E(q)}" /><button class="btn light" id="uqGo">搜索</button><span class="muted">共 ${r.total} 个用户</span></div>
+    <table><thead><tr><th>ID</th><th>用户名</th><th>邮箱</th><th>状态</th><th>注册时间</th><th>最近登录</th><th>会话</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((u) => `<tr data-uid="${u.id}">
+      <td>${u.id}</td><td>${E(u.username)}</td><td>${E(u.email)}</td>
+      <td><span class="tag ${u.status === 'active' ? 'ok' : 'err'}">${u.status === 'active' ? '正常' : '已禁用'}</span></td>
+      <td>${F(u.created_at)}</td><td>${F(u.last_login_at)}</td><td>${u.active_sessions}</td>
+      <td><button class="btn light btn-view" data-id="${u.id}">详情</button>
+      ${u.status === 'active' ? `<button class="btn danger btn-dis" data-id="${u.id}">禁用</button>` : `<button class="btn light btn-res" data-id="${u.id}">恢复</button>`}</td>
+    </tr>`).join('')}</tbody></table>
+  </div>
+  <div id="userDetail"></div>`
+  $('#uqGo').onclick = () => renderUsers($('#uq').value.trim())
+  $('#uq').onkeydown = (e) => { if (e.key === 'Enter') renderUsers($('#uq').value.trim()) }
+  document.querySelectorAll('.btn-view').forEach((b) => { b.onclick = () => showUserDetail(b.dataset.id) })
+  document.querySelectorAll('.btn-dis').forEach((b) => { b.onclick = async () => { if (!confirm('确认禁用该用户？其登录会话会被立即撤销。')) return; await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/disable', { reason: prompt('禁用原因（可选）') || '' }); renderUsers(q) } })
+  document.querySelectorAll('.btn-res').forEach((b) => { b.onclick = async () => { await NA.api('POST', '/api/admin/users/' + b.dataset.id + '/restore', {}); renderUsers(q) } })
+}
+async function showUserDetail(id) {
+  const r = await NA.api('GET', '/api/admin/users/' + id)
+  const u = r.user; const p = r.profile || {}
+  $('#userDetail').innerHTML = `<div class="card"><h2>用户详情 #${u.id}</h2>
+    <p>${E(u.username)} · ${E(u.email)} · ${u.email_verified ? '邮箱已验证' : '邮箱未验证'} · QQ ${u.qq_openid ? '已绑定' : '未绑定'}</p>
+    <p class="muted">昵称：${E(p.nickname || '')} · 简介：${E(p.bio || '')}</p>
+    <p><button class="btn light" id="revokeAll" data-id="${u.id}">撤销该用户全部会话</button></p>
+    <table><thead><tr><th>会话</th><th>设备</th><th>平台</th><th>创建</th><th>最近活动</th><th>状态</th></tr></thead>
+    <tbody>${r.sessions.map((s) => `<tr><td>${s.id}</td><td>${E(s.device_name || '-')}</td><td>${E(s.platform || '-')}</td><td>${F(s.created_at)}</td><td>${F(s.last_seen_at)}</td><td>${s.revoked_at ? '已撤销' : (s.expired ? '已过期' : '有效')}</td></tr>`).join('')}</tbody></table></div>`
+  $('#revokeAll').onclick = async () => { await NA.api('POST', '/api/admin/users/' + id + '/sessions/revoke', {}); showUserDetail(id) }
+}
+
+/* ---------- 公告管理 ---------- */
+async function renderAnnouncements() {
+  const r = await NA.api('GET', '/api/admin/announcements')
+  $('#main').innerHTML = `<div class="card"><h2>公告管理</h2>
+    <div class="form-row"><label>标题<input id="anTitle" type="text" /></label><label>类型<select id="anType"><option value="official">官方公告</option><option value="release">版本更新</option><option value="feature">功能介绍</option><option value="event">活动公告</option><option value="maintenance">维护通知</option><option value="shutdown">停运公告</option></select></label><label>状态<select id="anStatus"><option value="published">发布</option><option value="draft">草稿</option><option value="withdrawn">撤回</option></select></label><label>置顶<select id="anPinned"><option value="false">否</option><option value="true">是</option></select></label></div>
+    <div class="form-row"><label>摘要<input id="anSummary" type="text" /></label><label>结束时间（可空）<input id="anEnds" type="datetime-local" /></label></div>
+    <label class="muted">正文<textarea id="anBody"></textarea></label>
+    <p><button class="btn" id="anCreate">发布公告</button></p>
+    <table><thead><tr><th>ID</th><th>标题</th><th>类型</th><th>状态</th><th>置顶</th><th>发布时间</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((a) => `<tr><td>${a.id}</td><td>${E(a.title)}</td><td>${E(a.type)}</td><td>${E(a.status)}</td><td>${a.pinned ? '是' : '否'}</td><td>${F(a.published_at)}</td>
+      <td><button class="btn light an-pin" data-id="${a.id}" data-v="${a.pinned ? 'false' : 'true'}">${a.pinned ? '取消置顶' : '置顶'}</button> <button class="btn danger an-del" data-id="${a.id}">删除</button></td></tr>`).join('')}</tbody></table>
+  </div>`
+  $('#anCreate').onclick = async () => {
+    try { await NA.api('POST', '/api/admin/announcements', { title: $('#anTitle').value, summary: $('#anSummary').value, body: $('#anBody').value, type: $('#anType').value, pinned: $('#anPinned').value === 'true', status: $('#anStatus').value, endsAt: $('#anEnds').value || null }); flash('公告已保存'); renderAnnouncements() } catch (e) { flash(E(e.message), false) }
+  }
+  document.querySelectorAll('.an-pin').forEach((b) => { b.onclick = async () => { await NA.api('PATCH', '/api/admin/announcements/' + b.dataset.id, { pinned: b.dataset.v === 'true' }); renderAnnouncements() } })
+  document.querySelectorAll('.an-del').forEach((b) => { b.onclick = async () => { if (confirm('确认删除该公告？')) { await NA.api('DELETE', '/api/admin/announcements/' + b.dataset.id); renderAnnouncements() } } })
+}
+
+/* ---------- 维护状态 ---------- */
+async function renderMaintenance() {
+  const r = await NA.api('GET', '/api/admin/maintenance'); const m = r.maintenance || {}
+  const aff = Array.isArray(m.affected) ? m.affected.join(',') : ''
+  $('#main').innerHTML = `<div class="card"><h2>维护状态管理</h2>
+    <div class="form-row"><label>状态<select id="mtStatus"><option value="normal">正常运营</option><option value="maintenance">维护中</option><option value="ending">即将维护 / 即将停止运营</option><option value="stopped">停止运营</option></select></label>
+    <label>范围<select id="mtScope"><option value="full">全站</option><option value="partial">单独模块</option></select></label></div>
+    <div class="form-row"><label>维护标题<input id="mtTitle" type="text" value="${E(m.title || '')}" /></label><label>预计恢复时间<input id="mtEnd" type="text" value="${E(m.expected_end_at || '')}" placeholder="如 2026-12-22 04:00" /></label></div>
+    <div class="form-row"><label>维护原因<input id="mtReason" type="text" value="${E(m.reason || '')}" /></label><label>影响模块（逗号分隔：music,drama,tv,games）<input id="mtAff" type="text" value="${E(aff)}" /></label></div>
+    <label class="muted">公告内容<textarea id="mtDetail">${E(m.detail || '')}</textarea></label>
+    <p><button class="btn" id="mtSave">保存并发布</button></p>
+    <p class="muted">当前：${E(m.status || 'normal')} / ${E(m.scope || 'full')} · 更新 ${F(m.updated_at)}</p>
+  </div>`
+  $('#mtStatus').value = m.status || 'normal'; $('#mtScope').value = m.scope || 'full'
+  $('#mtSave').onclick = async () => {
+    try {
+      await NA.api('PUT', '/api/admin/maintenance', { status: $('#mtStatus').value, scope: $('#mtScope').value, title: $('#mtTitle').value, reason: $('#mtReason').value, expectedEndAt: $('#mtEnd').value, affected: $('#mtAff').value.split(',').map((x) => x.trim()).filter(Boolean), detail: $('#mtDetail').value })
+      flash('维护状态已保存'); renderMaintenance()
+    } catch (e) { flash(E(e.message), false) }
+  }
+}
+
+/* ---------- 数据源管理 ---------- */
+async function renderSources() {
+  const r = await NA.api('GET', '/api/admin/sources')
+  $('#main').innerHTML = `<div class="card"><h2>数据源管理 <span class="muted">（仅独立后台可见）</span></h2>
+    <div class="form-row"><label>名称<input id="srName" type="text" /></label><label>内部标识<input id="srKey" type="text" /></label><label>配置状态<input id="srCfg" type="text" value="ok" /></label><label>解析状态<input id="srParse" type="text" /></label></div>
+    <div class="form-row"><label>请求状态<input id="srReq" type="text" /></label><label>兼容情况<input id="srCompat" type="text" /></label><label>错误信息<input id="srErr" type="text" /></label></div>
+    <p><button class="btn" id="srAdd">新增数据源</button></p>
+    <table><thead><tr><th>ID</th><th>名称</th><th>内部标识</th><th>配置</th><th>解析</th><th>请求</th><th>兼容</th><th>启用</th><th>最后检查</th><th>操作</th></tr></thead>
+    <tbody>${r.items.map((s) => `<tr><td>${s.id}</td><td>${E(s.name)}</td><td>${E(s.internal_key)}</td><td>${E(s.config_status)}</td><td>${E(s.parse_status)}</td><td>${E(s.request_status)}</td><td>${E(s.compat)}</td><td>${s.enabled ? '是' : '否'}</td><td>${F(s.last_checked_at)}</td>
+    <td><button class="btn light sr-tog" data-id="${s.id}" data-e="${s.enabled ? 'false' : 'true'}">${s.enabled ? '停用' : '启用'}</button> <button class="btn danger sr-del" data-id="${s.id}">删除</button></td></tr>`).join('')}</tbody></table>
+    <p class="muted">未经确认授权的内容来源不得自动启用；不得绕过付费、登录、DRM 或访问保护。</p>
+  </div>`
+  $('#srAdd').onclick = async () => { try { await NA.api('POST', '/api/admin/sources', { name: $('#srName').value, internalKey: $('#srKey').value, configStatus: $('#srCfg').value, parseStatus: $('#srParse').value, requestStatus: $('#srReq').value, compat: $('#srCompat').value, error: $('#srErr').value }); renderSources() } catch (e) { flash(E(e.message), false) } }
+  document.querySelectorAll('.sr-tog').forEach((b) => { b.onclick = async () => { await NA.api('PATCH', '/api/admin/sources/' + b.dataset.id, { enabled: b.dataset.e === 'true' }); renderSources() } })
+  document.querySelectorAll('.sr-del').forEach((b) => { b.onclick = async () => { if (confirm('确认删除该数据源记录？')) { await NA.api('DELETE', '/api/admin/sources/' + b.dataset.id); renderSources() } } })
+}
+
+/* ---------- 服务器管理 ---------- */
+async function renderServer() {
+  const r = await NA.api('GET', '/api/admin/server')
+  $('#main').innerHTML = `<div class="card"><h2>服务器管理</h2>
+    <div class="grid">
+      <div class="kpi"><div class="n">${r.server.cpu.count}</div><div class="l">CPU 核心</div></div>
+      <div class="kpi"><div class="n">${B(r.server.memory.used)}</div><div class="l">进程内存</div></div>
+      <div class="kpi"><div class="n">${B(r.server.memory.total - r.server.memory.free)}</div><div class="l">系统已用内存</div></div>
+      <div class="kpi"><div class="n">${r.server.disk ? B(r.server.disk.used) : '—'}</div><div class="l">磁盘已用</div></div>
+      <div class="kpi"><div class="n">${r.server.uptime}s</div><div class="l">API 运行时间</div></div>
+      <div class="kpi"><div class="n">${E(r.database.status)}</div><div class="l">数据库状态 · ${r.database.latencyMs ?? '—'}ms</div></div>
+    </div>
+    <p class="muted">主机名：${E(r.server.hostname)} · Node ${E(r.server.node)} · ${E(r.server.platform)} · PID ${r.api.pid}</p>
+  </div>
+  <div class="card"><h2>最近异常记录</h2>${r.errors.length ? '<table><thead><tr><th>时间</th><th>操作</th><th>对象</th></tr></thead><tbody>' + r.errors.map((e) => `<tr><td>${F(e.created_at)}</td><td>${E(e.action)}</td><td>${E(e.target)} ${E(JSON.stringify(e.detail))}</td></tr>`).join('') + '</tbody></table>' : '<p class="muted">暂无异常记录</p>'}</div>
+  <div class="card"><h2>服务日志文件</h2>${r.logs.length ? r.logs.map((l) => `<p class="muted">${E(l.name)} · ${B(l.size)}</p>`).join('') : '<p class="muted">暂无日志文件</p>'}<p class="muted">不显示 SSH 私钥、服务器密码、数据库密码；不提供任意命令执行。</p></div>`
+}
+
+/* ---------- 运营数据 ---------- */
+async function renderStats() {
+  const r = await NA.api('GET', '/api/admin/stats')
+  $('#main').innerHTML = `<div class="card"><h2>运营数据（汇总）</h2>
+    <div class="grid">
+      <div class="kpi"><div class="n">${r.users.total}</div><div class="l">注册用户总数</div></div>
+      <div class="kpi"><div class="n">${r.users.today}</div><div class="l">今日注册</div></div>
+      <div class="kpi"><div class="n">${r.favorites}</div><div class="l">云端收藏总数</div></div>
+      <div class="kpi"><div class="n">${r.playHistory}</div><div class="l">云端播放历史</div></div>
+      <div class="kpi"><div class="n">${r.apiRequestsToday}</div><div class="l">今日 API 请求</div></div>
+    </div>
+  </div>
+  <div class="card"><h2>用户注册趋势（近 14 天）</h2>${r.registerByDay.length ? '<table><thead><tr><th>日期</th><th>注册数</th></tr></thead><tbody>' + r.registerByDay.map((d) => `<tr><td>${E(d.day)}</td><td>${d.count}</td></tr>`).join('') + '</tbody></table>' : '<p class="muted">暂无数据</p>'}</div>
+  <div class="card"><h2>API 请求（近 7 天）</h2>${r.routeStats.length ? '<table><thead><tr><th>路由</th><th>方法</th><th>次数</th></tr></thead><tbody>' + r.routeStats.map((x) => `<tr><td>${E(x.route)}</td><td>${E(x.method)}</td><td>${x.count}</td></tr>`).join('') + '</tbody></table>' : '<p class="muted">暂无数据</p>'}</div>`
+}
+
+/* ---------- 操作日志 ---------- */
+async function renderLogs() {
+  const r = await NA.api('GET', '/api/admin/logs')
+  $('#main').innerHTML = `<div class="card"><h2>运营操作日志</h2>
+    <table><thead><tr><th>时间</th><th>管理员</th><th>操作</th><th>对象</th><th>详情</th><th>IP</th></tr></thead>
+    <tbody>${r.items.map((l) => `<tr><td>${F(l.created_at)}</td><td>${E(l.admin_name)}</td><td>${E(l.action)}</td><td>${E(l.target)}</td><td>${E(JSON.stringify(l.detail))}</td><td>${E(l.ip)}</td></tr>`).join('')}</tbody></table>
+  </div>`
+}
+
+init()
+</script>
+</body>
+</html>
